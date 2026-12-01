@@ -36,6 +36,8 @@ pub struct CardNeeds {
     pub inbox: bool,
     /// `blocked` and `dependents` (dependency_sql.rs).
     pub dependency: bool,
+    /// Also read archived objects and edges to or from archived objects.
+    pub all_versions: bool,
 }
 
 impl CardNeeds {
@@ -52,6 +54,7 @@ impl CardNeeds {
         result: true,
         inbox: false,
         dependency: true,
+        all_versions: false,
     };
 }
 
@@ -67,7 +70,7 @@ pub async fn read_cards(
     actor: &str,
     addresses: &[&str],
     needs: CardNeeds,
-) -> Result<(Vec<(String, Value)>, Vec<String>)> {
+) -> Result<(Vec<(String, Value)>, Vec<String>, Vec<String>)> {
     let (mut conn, workspace) = authorized(pool, workspace, actor).await?;
     let conn = conn
         .build_transaction()
@@ -97,7 +100,7 @@ pub async fn read_cards(
     let sql = format!(
         "SELECT o.address,o.kind,o.local_id,o.revision,{document}::text,o.signal::text,o.process::text,o.rollup::text,{tests},{kind},
             CASE WHEN $3 THEN (o.document->'data')::text END,COALESCE(o.computed,'{{}}'::jsonb)::text,
-            o.document->>'parent_hash',o.parent_hash_current,o.contract_hash
+            o.document->>'parent_hash',o.parent_hash_current,o.contract_hash,o.present
         FROM unnest($2::text[]) WITH ORDINALITY k(asked,n)
         LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=k.asked
         LEFT JOIN joppa.objects o ON o.workspace=$1 AND o.address=COALESCE(a.target,k.asked)
@@ -110,12 +113,16 @@ pub async fn read_cards(
     let mut items = Vec::with_capacity(rows.len());
     let mut tests = Vec::with_capacity(rows.len());
     let mut types = Vec::with_capacity(rows.len());
-    let (mut asked, mut missing, mut authors) = (vec![], vec![], vec![]);
+    let (mut asked, mut archived, mut missing, mut authors) = (vec![], vec![], vec![], vec![]);
     for (row, wanted) in rows.iter().zip(addresses) {
         let Some(address) = row.get::<_, Option<String>>(0) else {
             missing.push((*wanted).to_owned());
             continue;
         };
+        if !row.get::<_, bool>(15) && !needs.all_versions {
+            archived.push(address);
+            continue;
+        }
         asked.push((*wanted).to_owned());
         let parse = |i: usize, empty: Value| -> Result<Value> {
             match row.get::<_, Option<&str>>(i) {
@@ -160,7 +167,7 @@ pub async fn read_cards(
     }
     // The commit ends the snapshot inside the read, so no ROLLBACK follows it later.
     conn.commit().await?;
-    Ok((asked.into_iter().zip(items).collect(), missing))
+    Ok((asked.into_iter().zip(items).collect(), archived, missing))
 }
 
 /// Add the list detail facts (`notes`, `counts`, `references`) to `items` in the same list snapshot.
@@ -175,6 +182,7 @@ pub(super) async fn add_list_facts(
         notes: needs.notes,
         counts: needs.counts,
         references: needs.references,
+        all_versions: needs.all_versions,
         ..CardNeeds::default()
     };
     let tests = vec![Value::Null; items.len()];

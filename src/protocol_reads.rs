@@ -73,8 +73,17 @@ fn number(a: &Value, key: &str) -> anyhow::Result<Option<u64>> {
         .transpose()
 }
 
+fn flag(a: &Value, key: &str) -> anyhow::Result<bool> {
+    match a.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => anyhow::bail!("{key} must be a boolean"),
+    }
+}
+
 async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
     let workspace = a["workspace"].as_str().context("missing workspace")?;
+    let all_versions = flag(a, "all_versions")?;
     // The order of a list (dependency_order.rs). Any other read refuses it.
     let order = joppa::dependency_order::from_args(a)?;
     // count and group_by count the nodes of the list (src/node_counts.rs).
@@ -83,7 +92,8 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
     if let Some(aggregate) = joppa::node_counts::Aggregate::parse(a, sent)? {
         anyhow::ensure!(a["work_filter"].is_null(), joppa::removed_ops::WORK_FILTER);
         let filter = joppa::node_filter::NodeFilter::parse(a)?;
-        return store::count_objects(pool, workspace, actor, &filter, &aggregate).await;
+        return store::count_objects(pool, workspace, actor, &filter, &aggregate, all_versions)
+            .await;
     }
     let fields = read_shapes::fields_argument(&a["fields"])?;
     let revision = number(a, "revision")?
@@ -100,7 +110,7 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
     anyhow::ensure!(a["links_of"].is_null(), joppa::removed_ops::LINKS_OF);
     if let Some(key) = a.get("in_relation").filter(|v| !v.is_null()) {
         let key = key.as_str().context("in_relation must be a string")?;
-        return members::read(pool, workspace, actor, a, key, fields).await;
+        return members::read(pool, workspace, actor, a, key, fields, all_versions).await;
     }
     if let Some(address) = a["relations_of"].as_str() {
         if let Some(fields) = &fields {
@@ -113,7 +123,7 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
                 .map(Some)
                 .with_context(|| format!("{name} must be a string")),
         };
-        let reply = store::link_page(
+        let reply = store::link_page_with(
             pool,
             workspace,
             actor,
@@ -123,6 +133,7 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
             filter("kind")?,
             limit,
             a["cursor"].as_str(),
+            all_versions,
         )
         .await?;
         let reply = joppa::mcp_shapes::links(reply, a);
@@ -142,10 +153,18 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         && order.is_none()
         && filter.tiers.is_none();
     if plain {
-        return store::compact_list(pool, workspace, actor, &filter, limit, a["cursor"].as_str())
-            .await;
+        return store::compact_list(
+            pool,
+            workspace,
+            actor,
+            &filter,
+            limit,
+            a["cursor"].as_str(),
+            all_versions,
+        )
+        .await;
     }
-    let history = a["history"].as_bool().unwrap_or(false);
+    let history = flag(a, "history")?;
     let scope = |address| store::ObjectScope {
         address,
         filter: filter.clone(),
@@ -157,6 +176,7 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         note_status: a["note_status"].as_str(),
         related_to: a["related_to"].as_str(),
         data: fields.as_deref().is_some_and(rc::needs_data),
+        all_versions,
         order: order.clone(),
     };
     if let Some(addresses) = address::addresses(&a["address"])? {

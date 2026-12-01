@@ -15,7 +15,7 @@ BEGIN
         at timestamptz NOT NULL,
         PRIMARY KEY (workspace,address,field)
     );
-    CREATE INDEX field_changes_at ON joppa.field_changes(workspace,field,at);
+    CREATE INDEX field_changes_at ON joppa.field_changes(workspace,field,at,address);
     REVOKE ALL ON joppa.field_changes FROM PUBLIC;
     INSERT INTO joppa.field_changes(workspace,address,field,at)
     SELECT r.workspace,r.address,k.key,max(r.at)

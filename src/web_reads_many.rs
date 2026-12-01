@@ -4,10 +4,10 @@
 //! address, kind, title, signal, item_id and present. `fields` keeps the named keys.
 use super::*;
 
-/// The most addresses of one read: one page.
-const MOST: usize = 25;
+/// The most addresses of one read.
+const MOST: usize = 100;
 
-/// The read of the address list `list`. It takes no other key than `fields`.
+/// The read of the address list `list`. It takes no other key than `fields` and `all_versions`.
 pub(super) async fn read(
     pool: &Pool,
     workspace: &str,
@@ -15,28 +15,42 @@ pub(super) async fn read(
     list: &str,
     other: &[&str],
     fields: Option<&[String]>,
+    all_versions: bool,
 ) -> Result<Value> {
     ensure!(
-        other.iter().all(|key| *key == "address"),
+        other
+            .iter()
+            .all(|key| *key == "address" || *key == "all_versions"),
         "an address list takes only fields"
     );
-    let addresses: Vec<&str> = list.split(',').map(str::trim).collect();
+    let raw: Vec<String> = list.split(',').map(|s| s.trim().to_owned()).collect();
     ensure!(
-        addresses.iter().all(|a| !a.is_empty()),
+        raw.iter().all(|a| !a.is_empty()),
         "empty address in the address list"
     );
-    ensure!(
-        addresses.len() <= MOST,
-        "at most {MOST} addresses in one call"
-    );
-    let mut items = Vec::with_capacity(addresses.len());
-    for address in addresses {
+    ensure!(raw.len() <= MOST, "at most {MOST} addresses in one call");
+    let resolved = store::resolve_or_keep(pool, workspace, actor, &raw).await?;
+    let mut items = Vec::with_capacity(resolved.len());
+    let (mut archived, mut missing) = (vec![], vec![]);
+    for (asked, address) in raw.iter().zip(&resolved) {
         let scope = store::ObjectScope {
             address: Some(address),
+            all_versions: true,
             ..Default::default()
         };
-        let reply = store::read_objects(pool, workspace, actor, &scope).await?;
+        let reply = match store::read_objects(pool, workspace, actor, &scope).await {
+            Ok(reply) => reply,
+            Err(e) if e.to_string().starts_with("unknown object:") => {
+                missing.push(asked.clone());
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         let document = &reply["document"];
+        if document["present"] == false && !all_versions {
+            archived.push(reply["address"].as_str().unwrap_or(address).to_owned());
+            continue;
+        }
         let mut item = json!({"address": reply["address"], "kind": reply["kind"],
             "title": document["data"]["title"], "signal": reply["signal"],
             "item_id": reply["item_id"], "present": document["present"] != false,
@@ -55,7 +69,14 @@ pub(super) async fn read(
         }
         items.push(item);
     }
-    Ok(json!({"items": items}))
+    let mut out = json!({"items": items});
+    if !archived.is_empty() {
+        out["archived"] = json!(archived);
+    }
+    if !missing.is_empty() {
+        out["missing"] = json!(missing);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]

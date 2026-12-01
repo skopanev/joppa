@@ -161,6 +161,13 @@ pub(super) async fn redact(
         let encoded = serde_json::to_string(fragment)?;
         let encoded = &encoded[1..encoded.len() - 1];
         client.execute("UPDATE joppa.object_revisions SET document=replace(document::text,$3,$4)::jsonb WHERE workspace=$1 AND address=$2 AND strpos(document::text,$3)>0", &[&workspace,address,&encoded,&crate::redact::MASK]).await?;
+        client
+            .execute(
+                "DELETE FROM joppa.field_changes WHERE workspace=$1 AND address=$2",
+                &[&workspace, address],
+            )
+            .await?;
+        client.execute("INSERT INTO joppa.field_changes(workspace,address,field,at) SELECT $1,$2,k.key,max(r.at) FROM (SELECT revision,(document->>'at')::timestamptz AS at,CASE WHEN jsonb_typeof(document->'data')='object' THEN document->'data' ELSE '{}'::jsonb END AS data,lag(CASE WHEN jsonb_typeof(document->'data')='object' THEN document->'data' ELSE '{}'::jsonb END) OVER (ORDER BY revision) AS previous FROM joppa.object_revisions WHERE workspace=$1 AND address=$2 AND document->>'at' ~ '^\\d{4}-\\d{2}-\\d{2}[T ]') r CROSS JOIN LATERAL (SELECT jsonb_object_keys(r.data) UNION SELECT jsonb_object_keys(COALESCE(r.previous,'{}'::jsonb))) k(key) WHERE (r.previous IS NOT NULL OR r.revision=1) AND r.data->k.key IS DISTINCT FROM r.previous->k.key GROUP BY k.key", &[&workspace, address]).await?;
     }
     Ok(())
 }

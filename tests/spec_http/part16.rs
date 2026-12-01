@@ -124,7 +124,9 @@ async fn configured_description_without_marker_is_refused(missing: &str) -> Resu
         w.get("address=observation:original&revision=1").await?["document"] == original["document"],
         "The rule changed historical text"
     );
-    let archived = w.get("address=observation:archived").await?;
+    let archived = w
+        .get("address=observation:archived&all_versions=true")
+        .await?;
     ensure!(
         archived["document"]["present"] == false
             && archived["document"]["data"]["body"] == "Original text",

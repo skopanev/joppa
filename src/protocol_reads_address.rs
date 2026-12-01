@@ -77,13 +77,18 @@ pub(super) async fn read<'a>(
     if let Some(fields) = fields {
         super::check(fields, true, &[])?;
     }
-    let replies = store::read_cards(pool, workspace, actor, addresses, rc::card_needs(fields));
-    let (found, missing) = replies.await?;
+    let mut needs = rc::card_needs(fields);
+    needs.all_versions = list.all_versions;
+    let (found, archived, missing) =
+        store::read_cards(pool, workspace, actor, addresses, needs).await?;
     if !many && let Some(key) = missing.first() {
         let tree = store::tree_schema(pool, workspace, actor, None).await?;
         let types = tree["schema"]["types"].as_object().into_iter().flatten();
         let types: Vec<String> = types.map(|(k, _)| k.clone()).collect();
         anyhow::bail!(rc::unknown_object(key, &types));
+    }
+    if !many && let Some(key) = archived.first() {
+        anyhow::bail!("archived object {key}: send all_versions true to read it");
     }
     let mut items = Vec::with_capacity(found.len());
     for (asked, reply) in found {
@@ -105,11 +110,17 @@ pub(super) async fn read<'a>(
         }
         items.push(item);
     }
-    Ok(match (many, missing.is_empty()) {
-        (true, true) => json!({"items": items}),
-        (true, false) => json!({"items": items, "missing": missing}),
-        (false, _) => items.remove(0),
-    })
+    if !many {
+        return Ok(items.remove(0));
+    }
+    let mut out = json!({"items": items});
+    if !archived.is_empty() {
+        out["archived"] = json!(archived);
+    }
+    if !missing.is_empty() {
+        out["missing"] = json!(missing);
+    }
+    Ok(out)
 }
 
 fn detail_key(field: &str) -> bool {
@@ -144,7 +155,7 @@ async fn named(
             ..Default::default()
         }
         .parent(reply["address"].as_str().unwrap_or_default());
-        let list = store::compact_list(pool, workspace, actor, &filter, 1, None).await?;
+        let list = store::compact_list(pool, workspace, actor, &filter, 1, None, false).await?;
         reply["children"] = list["total"].clone();
     }
     Ok(rc::object_fields(&reply, detail.as_ref(), fields))

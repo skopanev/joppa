@@ -149,7 +149,14 @@ async fn save_object_checks_relation_keys_targets_and_pins() -> Result<()> {
     }
     let kept = json!({"related":{"edges":[{"to":"doc:y"},{"to":"doc:b"}]}});
     saved(&w, "doc:a", 1, json!({"relations":kept})).await?;
-    let read = w.object("doc:a").await?;
+    let read = w
+        .mcp(
+            &w.bot,
+            "joppa_objects",
+            json!({"address":"doc:a","all_versions":true}),
+        )
+        .await?
+        .map_err(anyhow::Error::msg)?;
     ensure!(
         edges(&read, "related") == [to("doc:y"), to("doc:b")],
         "{read}"

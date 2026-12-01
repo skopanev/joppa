@@ -52,9 +52,10 @@ pub(super) async fn objects(
     if q.count.is_some() || q.group_by.is_some() {
         return result(counts::read(&app.pool, &workspace, &actor, &q).await);
     }
+    let all_versions = q.all_versions.unwrap_or(false);
     if let Some(address) = q.relations_of.as_deref() {
         return result(
-            store::link_page(
+            store::link_page_with(
                 &app.pool,
                 &workspace,
                 &actor,
@@ -64,6 +65,7 @@ pub(super) async fn objects(
                 q.kind.as_deref(),
                 q.limit.unwrap_or(25).min(25),
                 q.cursor.as_deref(),
+                all_versions,
             )
             .await,
         );
@@ -82,7 +84,18 @@ pub(super) async fn objects(
     }
     if let Some(list) = q.address.as_deref().filter(|a| a.contains(',')) {
         let (other, fields) = (q.other_keys(), fields.as_deref());
-        return result(many::read(&app.pool, &workspace, &actor, list, &other, fields).await);
+        return result(
+            many::read(
+                &app.pool,
+                &workspace,
+                &actor,
+                list,
+                &other,
+                fields,
+                all_versions,
+            )
+            .await,
+        );
     }
     let data = fields
         .as_deref()
@@ -92,12 +105,16 @@ pub(super) async fn objects(
             return result(Err(e));
         }
         let limit = joppa::relation_members::page(q.limit);
-        let read = store::relation_members(
+        let needs = store::CardNeeds {
+            all_versions,
+            ..Default::default()
+        };
+        let read = store::relation_members_with(
             &app.pool,
             &workspace,
             &actor,
             key,
-            (limit, q.cursor.as_deref(), data, &[]),
+            (limit, q.cursor.as_deref(), data, needs, &[]),
         );
         return result(
             read.await
@@ -128,6 +145,7 @@ pub(super) async fn objects(
                 note_status: q.note_status.as_deref(),
                 related_to: q.related_to.as_deref(),
                 data,
+                all_versions,
                 order,
             },
             dependency,

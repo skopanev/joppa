@@ -18,7 +18,7 @@ const GROUPS: &str = "WITH t AS (SELECT u.k AS key,u.k AS target FROM unnest($2:
       UNION SELECT a.target,a.address FROM joppa.object_aliases a WHERE a.workspace=$1 AND a.target=ANY($2))
     SELECT t.key,l.relation,o.kind,count(*) FROM t
     JOIN joppa.object_links l ON l.workspace=$1 AND l.target=t.target
-    JOIN joppa.objects o ON o.workspace=l.workspace AND o.address=l.source AND o.present
+    JOIN joppa.objects o ON o.workspace=l.workspace AND o.address=l.source AND ($3 OR o.present)
     GROUP BY 1,2,3 ORDER BY 1,2,3";
 
 /// What the row query gave for each item besides the item itself.
@@ -45,14 +45,17 @@ pub(super) async fn add(
         .into_iter()
         .collect();
     if needs.edges {
-        edges(conn, workspace, items).await?;
+        edges(conn, workspace, items, needs.all_versions).await?;
     }
     if needs.notes || needs.counts {
         notes(conn, workspace, items, needs).await?;
     }
     if needs.groups {
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-        for r in conn.query(GROUPS, &[&workspace, &keys]).await? {
+        for r in conn
+            .query(GROUPS, &[&workspace, &keys, &needs.all_versions])
+            .await?
+        {
             let group = json!({"relation": r.get::<_, String>(1), "kind": r.get::<_, String>(2),
                 "count": r.get::<_, i64>(3)});
             groups.entry(r.get(0)).or_default().push(group);
@@ -79,7 +82,7 @@ pub(super) async fn add(
         }
     }
     if needs.references {
-        super::references::add(conn, workspace, items, known.types).await?;
+        super::references::add(conn, workspace, items, known.types, needs.all_versions).await?;
     }
     if needs.remote {
         remote(conn, workspace, actor, items).await?;
@@ -96,7 +99,12 @@ fn set_each(items: &mut [Value], key: &str, value: impl Fn(&str) -> Value) {
 }
 
 /// Each edge with the title, the current revision and the presence of its target.
-async fn edges(conn: &Tx<'_>, workspace: &str, items: &mut [Value]) -> Result<()> {
+async fn edges(
+    conn: &Tx<'_>,
+    workspace: &str,
+    items: &mut [Value],
+    all_versions: bool,
+) -> Result<()> {
     let edges = |item: &Value| -> Vec<String> {
         let relations = item["relations"].as_object().into_iter().flatten();
         let edges = relations.flat_map(|(_, r)| r["edges"].as_array().into_iter().flatten());
@@ -110,14 +118,21 @@ async fn edges(conn: &Tx<'_>, workspace: &str, items: &mut [Value]) -> Result<()
     let found: BTreeMap<String, Value> = conn.query("SELECT t.address,o.title,o.revision,o.present FROM unnest($2::text[]) t(address) LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=t.address JOIN joppa.objects o ON o.workspace=$1 AND o.address=COALESCE(a.target,t.address)", &[&workspace, &targets]).await?.iter().map(|r| (r.get(0), json!({"title": r.get::<_, String>(1), "current_revision": r.get::<_, i32>(2), "present": r.get::<_, bool>(3)}))).collect();
     for item in items.iter_mut() {
         let relations = item["relations"].as_object_mut().into_iter().flatten();
-        let edges = relations.flat_map(|(_, r)| r["edges"].as_array_mut().into_iter().flatten());
-        for edge in edges {
-            let target = found.get(edge["to"].as_str().unwrap_or(""));
-            for (key, value) in target.and_then(Value::as_object).into_iter().flatten() {
-                edge[key] = value.clone();
+        for (_, relation) in relations {
+            let Some(list) = relation["edges"].as_array_mut() else {
+                continue;
+            };
+            for edge in list.iter_mut() {
+                let target = found.get(edge["to"].as_str().unwrap_or(""));
+                for (key, value) in target.and_then(Value::as_object).into_iter().flatten() {
+                    edge[key] = value.clone();
+                }
+                if target.is_none() {
+                    edge["present"] = json!(false);
+                }
             }
-            if target.is_none() {
-                edge["present"] = json!(false);
+            if !all_versions {
+                list.retain(|e| e["present"] == true);
             }
         }
     }

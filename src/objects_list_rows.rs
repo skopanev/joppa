@@ -6,7 +6,7 @@ const RELATED: &str = "o.parent=$8 OR EXISTS (SELECT 1 FROM joppa.object_links l
                 AND (l.relation IN ('depends_on','related') OR l.relation LIKE 'reference:%') AND ((l.source=o.address AND l.target IN (SELECT $8 UNION SELECT address FROM joppa.object_aliases WHERE workspace=o.workspace AND target=$8)) OR (l.target=o.address AND l.source=$8)))";
 // The holders of the relation key $18 and the targets of its edges.
 const MEMBER: &str = "o.document->'relations' ? $18
-                OR EXISTS (SELECT 1 FROM joppa.object_links l JOIN joppa.objects s ON s.workspace=l.workspace AND s.address=l.source AND s.present
+                OR EXISTS (SELECT 1 FROM joppa.object_links l JOIN joppa.objects s ON s.workspace=l.workspace AND s.address=l.source AND (s.present OR $17)
                     WHERE l.workspace=o.workspace AND l.relation=$18 AND l.target IN (SELECT o.address UNION SELECT address FROM joppa.object_aliases WHERE workspace=o.workspace AND target=o.address))";
 
 // The body moved from read_objects unchanged, so it keeps `&*conn` on a borrowed transaction.
@@ -41,8 +41,8 @@ pub(super) async fn list_rows(
         super::object_list_order::sorted(conn, &workspace, scope, &selected, needs, ranks).await?;
     let order = sorted.sql.as_deref().unwrap_or(&order);
     let f = bound.params();
-    // A status list with the archived tone also keeps the current archived nodes.
-    let archived = scope.filter.archived();
+    // A status list with the archived tone or all_versions also keeps the current archived nodes.
+    let archived = scope.all_versions || scope.filter.archived();
     // A member read ($18) keeps the holders of the key and the targets of its edges. The
     // document of a holder has the key in its relations, also a key with no edges. A list
     // without related_to or a member key reads no edge (ac:1z012wub).
@@ -130,13 +130,20 @@ pub(super) async fn list_rows(
             item["relations"] = serde_json::from_str::<Value>(&relations)?;
         }
     }
+    if scope.data {
+        filter_list_relations(conn, &workspace, &mut items, archived).await?;
+    }
     if let Some(facts) = &sorted.facts {
         facts.decorate(&mut items);
     }
     // The decoration comes from the status projection of the last write.
     apply_rollups(&*conn, &workspace, &mut items).await?;
     if needs.notes || needs.counts || needs.references {
-        super::cards::add_list_facts(conn, &workspace, &selected, &mut items, needs).await?;
+        let list_needs = CardNeeds {
+            all_versions: archived,
+            ..needs
+        };
+        super::cards::add_list_facts(conn, &workspace, &selected, &mut items, list_needs).await?;
     }
     // A dimension value of the data filter gives each row its tone for that combination.
     if let Some(key) = &bound.combination {
@@ -161,4 +168,47 @@ pub(super) async fn list_rows(
     Ok(
         json!({"workspace":public,"position":position,"total":total,"items":items,"next_cursor":next}),
     )
+}
+
+/// Filter archived targets from stored relations on list items unless `archived` is set.
+async fn filter_list_relations(
+    conn: &tokio_postgres::Transaction<'_>,
+    workspace: &str,
+    items: &mut [Value],
+    archived: bool,
+) -> Result<()> {
+    let targets: std::collections::BTreeSet<String> = items
+        .iter()
+        .flat_map(|i| i["relations"].as_object().into_iter().flatten())
+        .flat_map(|(_, r)| r["edges"].as_array().into_iter().flatten())
+        .filter_map(|e| e["to"].as_str().map(str::to_owned))
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<String> = targets.into_iter().collect();
+    let sql = "SELECT t.address,o.present FROM unnest($2::text[]) t(address) LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=t.address JOIN joppa.objects o ON o.workspace=$1 AND o.address=COALESCE(a.target,t.address)";
+    let present: std::collections::BTreeMap<String, bool> = conn
+        .query(sql, &[&workspace, &list])
+        .await?
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    for item in items.iter_mut() {
+        for (_, r) in item["relations"].as_object_mut().into_iter().flatten() {
+            let Some(edges) = r["edges"].as_array_mut() else {
+                continue;
+            };
+            if archived {
+                for e in edges.iter_mut() {
+                    if present.get(e["to"].as_str().unwrap_or("")) != Some(&true) {
+                        e["present"] = json!(false);
+                    }
+                }
+            } else {
+                edges.retain(|e| present.get(e["to"].as_str().unwrap_or("")) == Some(&true));
+            }
+        }
+    }
+    Ok(())
 }

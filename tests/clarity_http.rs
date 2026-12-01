@@ -56,9 +56,23 @@ async fn a_requirement_read_marks_an_archived_requirement_and_an_archived_criter
         .filter_map(|i| i["address"].as_str())
         .collect();
     ensure!(listed == ["ac:a"], "{children}");
-    let archived = read("ac:b").await?;
+    let read_all = |address: &'static str| {
+        let w = &w;
+        async move {
+            ok(
+                w.mcp(
+                    &w.bot,
+                    "joppa_objects",
+                    json!({"address":address,"all_versions":true}),
+                )
+                .await?,
+                address,
+            )
+        }
+    };
+    let archived = read_all("ac:b").await?;
     ensure!(archived["present"] == false, "{archived}");
-    let old = read("requirement:old").await?;
+    let old = read_all("requirement:old").await?;
     ensure!(old["present"] == false, "{old}");
     Ok(())
 }

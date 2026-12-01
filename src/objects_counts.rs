@@ -11,6 +11,7 @@ pub async fn count_objects(
     actor: &str,
     filter: &crate::node_filter::NodeFilter,
     aggregate: &Aggregate,
+    all_versions: bool,
 ) -> Result<Value> {
     let (mut conn, workspace) = authorized(pool, workspace, actor).await?;
     let conn = conn
@@ -19,7 +20,7 @@ pub async fn count_objects(
         .read_only(true)
         .start()
         .await?;
-    let archived = filter.archived();
+    let archived = all_versions || filter.archived();
     let roots = matches!(aggregate, Aggregate::Count);
     let bound = crate::node_filter::bind(&*conn, &workspace, filter, roots, archived).await?;
     // $1 is the workspace, $2 the archived flag, $3 to $10 the clause, $11 on the data fields.

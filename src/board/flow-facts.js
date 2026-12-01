@@ -17,12 +17,13 @@ export async function readFacts(nodes,key,current,toneOf){
   const size=Number(PAGE);
   for(let i=0;i<missing.length;i+=size){
     const batch=missing.slice(i,i+size);
-    const part=await objectPart({address:batch.join(','),fields:'title,signal,item_id,present'});
+    const part=await objectPart({address:batch.join(','),fields:'title,signal,item_id,present',all_versions:'true'});
     if(!current())return undefined;
     // One address gives the object itself, more give items in the order of the request.
-    const items=part.items||[{title:part.document?.data?.title,signal:part.signal,item_id:part.item_id,present:part.document?.present!==false}];
-    batch.forEach((address,n)=>{
-      const item=items[n]||{};
+    const items=part.items||[{address:batch[0],title:part.document?.data?.title,signal:part.signal,item_id:part.item_id,present:part.document?.present!==false}];
+    const byAddress=new Map(items.map(item=>[item.address,item]));
+    batch.forEach(address=>{
+      const item=byAddress.get(address)||{};
       info.set(address,{title:item.title||address,tone:item.present===false?'purple':item.signal?.tone||'blue',item_id:item.item_id});
     });
   }

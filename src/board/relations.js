@@ -69,6 +69,7 @@ export function relationGroups(detail,section,historical){
       relationTitles().then(titles=>{group.querySelector('summary').textContent=name(titles[key]||key);});
       rows.append(...edges.map(line));group.append(rows);return group;
     }
-    return pagedGroup(section,key,name,{relations_of:detail.address,direction:'outgoing',relation:key},line,'relation-edges');
+    const extra=detail.document?.present===false?{all_versions:'true'}:{};
+    return pagedGroup(section,key,name,{relations_of:detail.address,direction:'outgoing',relation:key,...extra},line,'relation-edges');
   });
 }

@@ -32,5 +32,13 @@ pub(super) async fn read(
     let sent = texts.iter().filter(|(_, on)| *on).map(|(key, _)| *key);
     let aggregate = joppa::node_counts::Aggregate::parse(&Value::Object(args), sent)?
         .ok_or_else(|| anyhow::anyhow!("count must be true, or group_by must name 1 to 3 keys"))?;
-    store::count_objects(pool, workspace, actor, &q.filter()?, &aggregate).await
+    store::count_objects(
+        pool,
+        workspace,
+        actor,
+        &q.filter()?,
+        &aggregate,
+        q.all_versions.unwrap_or(false),
+    )
+    .await
 }

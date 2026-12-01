@@ -20,14 +20,27 @@ async fn an_agent_archives_a_signal_and_keeps_its_related_requirement_link() -> 
     w.command_as(bot, json!({"op":"archive_object","target":"note:signal","revision":1,"reason":"Covered by requirement:dark"})).await?;
     let (listed, list) = inbox().await?;
     ensure!(!listed, "{list}");
-    let requirement = object_as(&w, bot, "requirement:dark", None).await?;
+    let read_all = async |address: &str| -> Result<Value> {
+        let result = mcp_call(
+            &w,
+            bot,
+            "joppa_objects",
+            json!({"workspace":w.ws,"address":address,"all_versions":true}),
+        )
+        .await?;
+        ensure!(result["isError"] != true, "{result}");
+        Ok(serde_json::from_str(
+            result["content"][0]["text"].as_str().unwrap_or("null"),
+        )?)
+    };
+    let requirement = read_all("requirement:dark").await?;
     ensure!(
         requirement["relations"]["related"]["edges"]
             .as_array()
             .is_some_and(|l| l.iter().any(|l| l["to"] == "note:signal")),
         "{requirement}"
     );
-    let signal = object_as(&w, bot, "note:signal", None).await?;
+    let signal = read_all("note:signal").await?;
     // The read counts the incoming edges by group; the relations_of read lists them.
     let group = w
         .get_as(

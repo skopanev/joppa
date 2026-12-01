@@ -118,7 +118,7 @@ pub(super) async fn read_list(
         &workspace,
         &scope.filter,
         related_to.is_none() && in_relation.is_none(),
-        scope.filter.archived(),
+        scope.all_versions || scope.filter.archived(),
     )
     .await?;
     let (after_filter, order) = if inbox {

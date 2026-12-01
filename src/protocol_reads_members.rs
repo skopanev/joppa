@@ -12,13 +12,15 @@ pub(super) async fn read(
     a: &Value,
     key: &str,
     fields: Option<Vec<String>>,
+    all_versions: bool,
 ) -> anyhow::Result<Value> {
     let sent = a.as_object().into_iter().flatten();
     let sent = sent.filter(|(_, v)| !v.is_null()).map(|(k, _)| k.as_str());
     joppa::relation_members::check_keys(sent)?;
     let limit = joppa::relation_members::page(number(a, "limit")?.map(|n| n as usize));
     let data = fields.as_deref().is_some_and(rc::needs_data);
-    let needs = rc::list_needs(fields.as_deref());
+    let mut needs = rc::list_needs(fields.as_deref());
+    needs.all_versions = all_versions;
     let cursor = a["cursor"].as_str();
     // Each relations.<key> of fields names a relation of the registry (ac:ig3uv35d).
     let keys = joppa::relation_members::relation_keys(fields.as_deref().unwrap_or_default());

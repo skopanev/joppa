@@ -11,7 +11,7 @@ export async function renderObjectPage(root,address,revision,generation){
   try{
     if(!address)throw Error('Object not found.');
     if(revision!==null&&!/^[1-9]\d*$/.test(revision))throw Error('Invalid object revision.');
-    const detail=await objectPart(revision===null?{address}:{address,revision});if(generation!==state.loadNumber)return;
+    const detail=await objectPart(revision===null?{address,all_versions:'true'}:{address,revision});if(generation!==state.loadNumber)return;
     const r=detail.document,d=r.data;
     document.title=d.title+' · Joppa';
     navigation.append(E('span','Revision '+r.revision+(detail.historical?' · Saved document':''),'hint'));

@@ -66,8 +66,15 @@ async fn links_and_links_of_are_removed_from_the_live_api() -> Result<()> {
         (400..500).contains(&code) && reply.contains(text),
         "HTTP links_of: {code} {reply}"
     );
-    // The detail read gives the edges with their pins and the presence of the target.
-    let read = w.object("doc:a").await?;
+    // With all_versions, the detail read gives archived targets too.
+    let read = w
+        .mcp(
+            &w.bot,
+            "joppa_objects",
+            json!({"address":"doc:a","all_versions":true}),
+        )
+        .await?
+        .map_err(anyhow::Error::msg)?;
     let allowed = [
         "to",
         "title",
@@ -109,7 +116,14 @@ async fn links_and_links_of_are_removed_from_the_live_api() -> Result<()> {
         json!({"relations":relations(&read),"body":"Same edges"}),
     )
     .await?;
-    let again = w.object("doc:a").await?;
+    let again = w
+        .mcp(
+            &w.bot,
+            "joppa_objects",
+            json!({"address":"doc:a","all_versions":true}),
+        )
+        .await?
+        .map_err(anyhow::Error::msg)?;
     ensure!(
         edges(&again, "related") == edges(&read, "related"),
         "{again}"
@@ -131,7 +145,7 @@ async fn links_and_links_of_are_removed_from_the_live_api() -> Result<()> {
         .into_iter()
         .flatten()
         .find(|i| i["address"] == "doc:a");
-    ensure!(a.is_some_and(|a| edges(a, "related").len() == 3), "{list}");
+    ensure!(a.is_some_and(|a| edges(a, "related").len() == 2), "{list}");
     let (code, document) = http(&w, "objects?address=doc:a", None).await?;
     ensure!(code == 200, "{code} {document}");
     for (name, read) in [("A", &again), ("B", &b), ("list", &list)] {

@@ -14,6 +14,7 @@ pub async fn compact_list(
     filter: &crate::node_filter::NodeFilter,
     limit: usize,
     cursor: Option<&str>,
+    all_versions: bool,
 ) -> Result<Value> {
     ensure!(
         cursor.is_none_or(|c| c
@@ -35,12 +36,12 @@ pub async fn compact_list(
             &[&workspace],
         )
         .await?;
-    // A status list with the archived tone also keeps the current archived nodes.
-    let bound =
-        crate::node_filter::bind(&*conn, &workspace, filter, true, filter.archived()).await?;
+    // A status list with the archived tone or all_versions also keeps the current archived nodes.
+    let archived = all_versions || filter.archived();
+    let bound = crate::node_filter::bind(&*conn, &workspace, filter, true, archived).await?;
     let query = format!(
-        "SELECT x.address,x.title,x.tone,x.total,x.assignee
-        FROM (SELECT o.address,o.title,{tone} AS tone,count(*) OVER() AS total,o.document->'data'->>'assignee' AS assignee FROM joppa.objects o
+        "SELECT x.address,x.title,x.tone,x.total,x.assignee,x.present
+        FROM (SELECT o.address,o.title,{tone} AS tone,count(*) OVER() AS total,o.document->'data'->>'assignee' AS assignee,o.present FROM joppa.objects o
             WHERE o.workspace=$1 AND (o.present OR $12) AND {clause}) x
         WHERE x.address>$10 ORDER BY x.address LIMIT $11",
         tone = crate::node_filter::TONE,
@@ -48,7 +49,6 @@ pub async fn compact_list(
     );
     let cursor = cursor.unwrap_or("");
     let limit = (limit + 1) as i64;
-    let archived = filter.archived();
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&workspace];
     params.extend(bound.params());
     params.extend([
@@ -71,6 +71,9 @@ pub async fn compact_list(
             // Who holds the work, so a lane needs no detail read.
             if let Some(assignee) = r.get::<_, Option<String>>(4).filter(|a| !a.is_empty()) {
                 item["assignee"] = json!(assignee);
+            }
+            if !r.get::<_, bool>(5) {
+                item["present"] = json!(false);
             }
             item
         })

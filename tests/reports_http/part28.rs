@@ -110,7 +110,7 @@ async fn a_member_archive_of_a_signal_under_r_keeps_a_green() -> Result<()> {
         let after = state().await?;
         ensure!(after == before, "mcp={mcp}: {before} became {after}");
         let n = p
-            .mcp_read("joppa_objects", json!({"address":signal}))
+            .mcp_read("joppa_objects", json!({"address":signal,"all_versions":true}))
             .await?;
         ensure!(n["present"] == false, "mcp={mcp}: {n}");
     }

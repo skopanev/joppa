@@ -73,7 +73,9 @@ pub fn paths(a: &Value, name: &str) -> Result<Option<Vec<Vec<String>>>> {
     let refusal = || format!("{name} takes a list of 1 to {MOST} data field names or dotted paths");
     let keys: Vec<String> = match a.get(name) {
         None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(s)) if s.trim_start().starts_with('[') => {
+        Some(Value::String(s))
+            if s.trim_start().starts_with('[') || s.trim_start().starts_with('{') =>
+        {
             serde_json::from_str(s).with_context(refusal)?
         }
         Some(Value::String(s)) => s.split(',').map(|k| k.trim().to_owned()).collect(),

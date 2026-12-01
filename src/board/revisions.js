@@ -7,7 +7,7 @@ import {applyObjectColor,objectTitlePreview} from 'board/object-types.js';
 import {fillCommonObject} from 'board/object-detail.js';
 export async function showObjectRevisions(address){
   const generation=state.loadNumber;
-  const detail=await objectPart({address});if(generation!==state.loadNumber)return;
+  const detail=await objectPart({address,all_versions:'true'});if(generation!==state.loadNumber)return;
   const dialog=E('dialog',undefined,'notes-dialog');dialog.setAttribute('aria-label',detail.document.data.title);
   applyObjectColor(dialog,detail.kind);
   const header=E('div',undefined,'history-dialog-header');

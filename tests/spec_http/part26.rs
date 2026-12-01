@@ -70,7 +70,7 @@ async fn a_bot_criterion_title_over_128_characters_is_refused() -> Result<()> {
     );
     let (status, missing) = read("ac:long").await?;
     ensure!(
-        !(200..300).contains(&status) && missing == json!({"error":"unknown object"}),
+        !(200..300).contains(&status) && missing == json!({"error":"unknown object: ac:long"}),
         "the refused criterion is readable: {status}: {missing}"
     );
     Ok(())

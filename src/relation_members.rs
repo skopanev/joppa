@@ -9,13 +9,14 @@ use serde_json::{Value, json};
 pub const ONLY: &str = "in_relation takes only fields, limit and cursor";
 
 /// The keys that a member read takes. The workspace and the agent alias name the caller.
-pub const KEYS: [&str; 6] = [
+pub const KEYS: [&str; 7] = [
     "workspace",
     "alias",
     "in_relation",
     "fields",
     "limit",
     "cursor",
+    "all_versions",
 ];
 
 /// The largest page of a member read. A larger limit gives this page.

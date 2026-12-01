@@ -55,6 +55,7 @@ pub async fn relation_members_with(
         limit,
         cursor,
         data,
+        all_versions: needs.all_versions,
         ..ObjectScope::default()
     };
     let mut reply = read(pool, workspace, actor, &scope, needs, Some((key, keys))).await?;

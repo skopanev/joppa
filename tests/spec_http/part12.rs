@@ -7,22 +7,21 @@ async fn an_archived_object_still_reads_by_address() -> Result<()> {
     let w = world().await?;
     let cap = w.get("address=capability:empty").await?;
     w.command(json!({"op":"archive_object","target":"capability:empty","revision":cap["document"]["revision"],"reason":"Cut"})).await?;
-    let read = w.get("address=capability:empty").await?;
+    let expected = "archived object capability:empty: send all_versions true to read it";
+    let mcp_err = mcp_call(&w, &w.bot, "joppa_objects", json!({"workspace":w.ws,"address":"capability:empty"})).await?;
+    ensure!(mcp_err["isError"] == true && mcp_err["content"][0]["text"].as_str().is_some_and(|t| t.contains(expected)), "{mcp_err}");
+    let url = format!("{}/api/workspaces/{}/objects?address=capability:empty", w.root, w.ws);
+    let reply = w.http.get(&url).bearer_auth(&w.bot).send().await?;
+    let (status, body) = (reply.status(), reply.text().await?);
+    ensure!(status == 409 && body.contains(expected), "{status} {body}");
+    let mcp_ok = mcp_value(&w, "joppa_objects", json!({"workspace":w.ws,"address":"capability:empty","all_versions":true})).await?;
+    ensure!(mcp_ok["present"] == false, "{mcp_ok}");
+    let read = w.get_as(&w.bot, "address=capability:empty&all_versions=true").await?;
     ensure!(read["document"]["present"] == false, "{read}");
-    let reply = w
-        .http
-        .get(format!(
-            "{}/api/workspaces/{}/objects?address=capability:empty",
-            w.root, w.ws
-        ))
-        .bearer_auth(&w.bot)
-        .send()
-        .await?;
-    let status = reply.status();
-    let body = reply.text().await?;
-    ensure!(status == 200, "{status} {body}");
-    let read: Value = serde_json::from_str(&body)?;
-    ensure!(read["document"]["present"] == false, "{status} {body}");
+    let rev_mcp = mcp_value(&w, "joppa_objects", json!({"workspace":w.ws,"address":"capability:empty","revision":1})).await?;
+    ensure!(rev_mcp["revision"] == 1, "{rev_mcp}");
+    let rev_http = w.get_as(&w.bot, "address=capability:empty&revision=1").await?;
+    ensure!(rev_http["document"]["revision"] == 1, "{rev_http}");
     Ok(())
 }
 
@@ -50,7 +49,7 @@ async fn an_archived_task_does_not_prevent_archiving_its_parent() -> Result<()> 
             "{error}"
         );
         w.command(json!({"op":"archive_object","target":task,"revision":1,"reason":"The owner no longer needs this work"})).await?;
-        let archived = w.get(&format!("address={task}")).await?;
+        let archived = w.get(&format!("address={task}&all_versions=true")).await?;
         ensure!(archived["document"]["present"] == false, "{archived}");
         // A note has no parent, so a configured document is the present child.
         let note = format!("record:live-child-{index}");
@@ -62,7 +61,9 @@ async fn an_archived_task_does_not_prevent_archiving_its_parent() -> Result<()> 
         );
         w.command(json!({"op":"archive_object","target":note,"revision":1,"reason":"Archive the remaining input"})).await?;
         w.command(archive).await?;
-        let after = w.get(&format!("address={parent}")).await?;
+        let after = w
+            .get(&format!("address={parent}&all_versions=true"))
+            .await?;
         ensure!(after["document"]["present"] == false, "{after}");
         let history = w
             .get(&format!(
@@ -74,7 +75,7 @@ async fn an_archived_task_does_not_prevent_archiving_its_parent() -> Result<()> 
             history["document"] == before["document"],
             "The parent history changed: {history}"
         );
-        let after_task = w.get(&format!("address={task}")).await?;
+        let after_task = w.get(&format!("address={task}&all_versions=true")).await?;
         ensure!(
             after_task["document"] == archived["document"],
             "Archive changed the archived Task: {after_task}"
@@ -115,8 +116,9 @@ async fn archived_tasks_do_not_block_archiving_a_criterion() -> Result<()> {
         waiting["relations"] = json!({"depends_on":{"edges":[{"to":"ac:key-rights"}]}});
         w.command(waiting).await?;
         let tasks_before = [
-            w.get(&format!("address={done}")).await?,
-            w.get(&format!("address={dropped}")).await?,
+            w.get(&format!("address={done}&all_versions=true")).await?,
+            w.get(&format!("address={dropped}&all_versions=true"))
+                .await?,
         ];
         ensure!(
             tasks_before.iter().all(|t| t["document"]["present"] == false),
@@ -134,7 +136,7 @@ async fn archived_tasks_do_not_block_archiving_a_criterion() -> Result<()> {
         let a = mcp_value(
             &w,
             "joppa_objects",
-            json!({"workspace":w.ws,"address":"ac:arch-a"}),
+            json!({"workspace":w.ws,"address":"ac:arch-a","all_versions":true}),
         )
         .await?;
         ensure!(a["present"] == false, "mcp={mcp}: {a}");
@@ -154,7 +156,10 @@ async fn archived_tasks_do_not_block_archiving_a_criterion() -> Result<()> {
 
         for before in &tasks_before {
             let after = w
-                .get(&format!("address={}", before["address"].as_str().unwrap()))
+                .get(&format!(
+                    "address={}&all_versions=true",
+                    before["address"].as_str().unwrap()
+                ))
                 .await?;
             ensure!(
                 after["document"] == before["document"],

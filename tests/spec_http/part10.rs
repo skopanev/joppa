@@ -19,7 +19,7 @@ async fn an_archived_capability_leaves_the_list_and_its_archived_tasks_stay_arch
         w.command(json!({"op":"archive_object","target":target,"revision":before["current_revision"],"reason":"Remove the finished work"})).await?;
     }
     for task in [&done, &dropped] {
-        let read = w.get(&format!("address={task}")).await?;
+        let read = w.get(&format!("address={task}&all_versions=true")).await?;
         ensure!(read["document"]["present"] == false, "{read}");
     }
     let addresses = list_addresses(&w, &w.bot, "domain:security").await?;
@@ -28,7 +28,9 @@ async fn an_archived_capability_leaves_the_list_and_its_archived_tasks_stay_arch
             && !addresses.contains(&"capability:spent".to_string()),
         "{addresses:?}"
     );
-    let read = w.get_as(&w.bot, "address=capability:spent").await?;
+    let read = w
+        .get_as(&w.bot, "address=capability:spent&all_versions=true")
+        .await?;
     ensure!(read["document"]["present"] == false, "{read}");
     Ok(())
 }
@@ -54,7 +56,9 @@ async fn a_requirement_with_no_live_criteria_archives_over_http() -> Result<()> 
         let status = reply.status();
         let body = reply.text().await?;
         ensure!(status == 200, "{target}: {status} {body}");
-        let read = w.get(&format!("address={target}")).await?;
+        let read = w
+            .get(&format!("address={target}&all_versions=true"))
+            .await?;
         ensure!(read["document"]["present"] == false, "{target}: {read}");
     }
     Ok(())
@@ -118,7 +122,9 @@ async fn a_member_who_is_not_the_owner_archives_a_capability_over_http() -> Resu
     ensure!(!ok && reply["error"] == "Workspace not found", "{reply}");
     let (ok, reply) = send_as(&w, &w.alex, &archive).await?;
     ensure!(ok, "{reply}");
-    let read = w.get_as(&w.alex, "address=capability:restrict").await?;
+    let read = w
+        .get_as(&w.alex, "address=capability:restrict&all_versions=true")
+        .await?;
     ensure!(read["document"]["present"] == false, "{read}");
     let addresses = list_addresses(&w, &w.alex, "domain:security").await?;
     ensure!(

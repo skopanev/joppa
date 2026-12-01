@@ -67,6 +67,11 @@ pub(super) async fn read_one(
     };
     // A revision stored before migration 062 reads with relations by the replay rule.
     let document = crate::relations::adapt_document(document)?;
+    ensure!(
+        scope.revision.is_some() || scope.all_versions || document["present"] != false,
+        "archived object {key}: send all_versions true to read it"
+    );
+    let keep_archived = scope.all_versions || scope.revision.is_some();
     let mut relations = document["relations"].clone();
     let targets: Vec<String> = relations
         .as_object()
@@ -82,24 +87,31 @@ pub(super) async fn read_one(
         .into_iter()
         .flat_map(|m| m.values_mut())
     {
-        for edge in relation["edges"].as_array_mut().into_iter().flatten() {
-            let target = found.get(edge["to"].as_str().unwrap_or(""));
-            for (key, value) in target.and_then(Value::as_object).into_iter().flatten() {
-                edge[key] = value.clone();
+        if let Some(list) = relation["edges"].as_array_mut() {
+            for edge in list.iter_mut() {
+                let target = found.get(edge["to"].as_str().unwrap_or(""));
+                for (key, value) in target.and_then(Value::as_object).into_iter().flatten() {
+                    edge[key] = value.clone();
+                }
+                if target.is_none() {
+                    edge["present"] = json!(false);
+                }
             }
-            if target.is_none() {
-                edge["present"] = json!(false);
+            if !keep_archived {
+                list.retain(|e| e["present"] == true);
             }
         }
     }
     let mut references: Vec<Value> = if n == current as u32 {
-        conn.query("SELECT l.target,l.relation,o.title,o.revision,o.present FROM joppa.object_links l JOIN joppa.objects o ON o.workspace=l.workspace AND o.address=l.target WHERE l.workspace=$1 AND l.source=$2 AND l.relation LIKE 'reference:%' ORDER BY l.relation,l.target", &[&workspace,&key]).await?.iter().map(|r| json!({"target":r.get::<_,String>(0),"field":r.get::<_,String>(1).strip_prefix("reference:").unwrap(),"title":r.get::<_,String>(2),"current_revision":r.get::<_,i32>(3),"present":r.get::<_,bool>(4)})).collect()
+        conn.query("SELECT l.target,l.relation,o.title,o.revision,o.present FROM joppa.object_links l JOIN joppa.objects o ON o.workspace=l.workspace AND o.address=l.target AND ($3 OR o.present) WHERE l.workspace=$1 AND l.source=$2 AND l.relation LIKE 'reference:%' ORDER BY l.relation,l.target", &[&workspace,&key,&scope.all_versions]).await?.iter().map(|r| json!({"target":r.get::<_,String>(0),"field":r.get::<_,String>(1).strip_prefix("reference:").unwrap(),"title":r.get::<_,String>(2),"current_revision":r.get::<_,i32>(3),"present":r.get::<_,bool>(4)})).collect()
     } else {
         vec![]
     };
     if n == current as u32 {
         let kind = row.get::<_, String>(0);
-        references.extend(computed_references(conn, &workspace, &kind, &document).await?);
+        references.extend(
+            computed_references(conn, &workspace, &kind, &document, scope.all_versions).await?,
+        );
         references.sort_by(|a, b| {
             (a["field"].as_str(), a["target"].as_str())
                 .cmp(&(b["field"].as_str(), b["target"].as_str()))
@@ -107,7 +119,7 @@ pub(super) async fn read_one(
     }
     // The edges come as counts by group; relations_of gives them in pages.
     let relation_groups = if n == current as u32 {
-        super::link_groups::groups(&*conn, &workspace, &key).await?
+        super::link_groups::groups(&*conn, &workspace, &key, scope.all_versions).await?
     } else {
         json!([])
     };
@@ -164,6 +176,7 @@ async fn computed_references(
     workspace: &str,
     kind: &str,
     document: &Value,
+    all_versions: bool,
 ) -> Result<Vec<Value>> {
     let sql = "SELECT (value->'types'->$2->'references')::text FROM joppa.state_revisions WHERE workspace=$1 AND section='tree_schema' AND key='' ORDER BY revision DESC LIMIT 1";
     let rules = conn.query_opt(sql, &[&workspace, &kind]).await?;
@@ -184,8 +197,8 @@ async fn computed_references(
         return Ok(vec![]);
     }
     let targets: Vec<&String> = wanted.iter().map(|(_, t)| t).collect();
-    let sql = "SELECT address,title,revision,present FROM joppa.objects WHERE workspace=$1 AND address=ANY($2)";
-    let found: std::collections::BTreeMap<String, Value> = conn.query(sql, &[&workspace, &targets]).await?.iter().map(|r| (r.get(0), json!({"title":r.get::<_,String>(1),"current_revision":r.get::<_,i32>(2),"present":r.get::<_,bool>(3)}))).collect();
+    let sql = "SELECT address,title,revision,present FROM joppa.objects WHERE workspace=$1 AND address=ANY($2) AND ($3 OR present)";
+    let found: std::collections::BTreeMap<String, Value> = conn.query(sql, &[&workspace, &targets, &all_versions]).await?.iter().map(|r| (r.get(0), json!({"title":r.get::<_,String>(1),"current_revision":r.get::<_,i32>(2),"present":r.get::<_,bool>(3)}))).collect();
     let items = wanted.into_iter().filter_map(|(field, target)| {
         let mut item = found.get(&target)?.clone();
         item["target"] = json!(target);

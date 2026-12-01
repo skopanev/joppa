@@ -149,7 +149,7 @@ async fn restore_object_restores_requirement_ac_test_and_task_resets_boundary_an
     .await?
     .map_err(anyhow::Error::msg)?;
     replay(&w).await?;
-    let k = w.object("task:k").await?;
+    let k = mcp_ok(&w, "joppa_objects", json!({"address": "task:k", "all_versions": true})).await?;
     ensure!(
         k["present"] == false && k["revision"] == 7 && k["data"]["commit"] == "abcdef1",
         "repaired K: {k}"

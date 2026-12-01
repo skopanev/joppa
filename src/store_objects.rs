@@ -21,7 +21,7 @@ mod counts;
 pub use counts::count_objects;
 #[path = "objects_link_groups.rs"]
 mod link_groups;
-pub use link_groups::link_page;
+pub use link_groups::{link_page, link_page_with};
 #[path = "objects_list.rs"]
 mod object_list;
 #[path = "objects_list_order.rs"]
@@ -169,6 +169,8 @@ pub struct ObjectScope<'a> {
     pub related_to: Option<&'a str>,
     /// Each list item also gives the full `document.data`.
     pub data: bool,
+    /// Also read archived objects and edges to or from archived objects.
+    pub all_versions: bool,
     /// The order of a list other than the address order (dependency_order.rs).
     pub order: Option<crate::dependency_order::Order>,
 }

@@ -73,12 +73,12 @@ pub(in crate::store) async fn project(
             let obj = &state.objects[address];
             let r = obj.current();
             let previous = existing.get(address);
+            let redacted = redactions.iter().any(|(a, _)| a == address);
             let previous_revision =
                 previous.and_then(|v| v["revision"].as_u64()).unwrap_or(0) as u32;
-            if let Some(previous) = previous.filter(|_| {
-                !state.unloaded_objects.contains(address)
-                    && !redactions.iter().any(|(a, _)| a == address)
-            }) {
+            if let Some(previous) =
+                previous.filter(|_| !state.unloaded_objects.contains(address) && !redacted)
+            {
                 let old = obj
                     .revisions
                     .iter()

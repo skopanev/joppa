@@ -9,6 +9,7 @@ pub(in crate::web) struct ObjectQuery {
     pub(in crate::web) kind: Option<String>,
     pub(in crate::web) revision: Option<u32>,
     pub(in crate::web) history: Option<bool>,
+    pub(in crate::web) all_versions: Option<bool>,
     pub(in crate::web) limit: Option<usize>,
     pub(in crate::web) cursor: Option<String>,
     pub(in crate::web) note_status: Option<String>,
@@ -108,6 +109,7 @@ impl ObjectQuery {
             .collect();
         keys.extend(self.revision.map(|_| "revision"));
         keys.extend(self.history.map(|_| "history"));
+        keys.extend(self.all_versions.map(|_| "all_versions"));
         keys
     }
 }

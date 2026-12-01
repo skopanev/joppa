@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // The own references of $2, then the computed (source, field, target) triples $3, $4, $5.
 const REFERENCES: &str = "SELECT l.source,l.target,substr(l.relation,11),o.title,o.revision,o.present FROM joppa.object_links l
-      JOIN joppa.objects o ON o.workspace=l.workspace AND o.address=l.target
+      JOIN joppa.objects o ON o.workspace=l.workspace AND o.address=l.target AND ($6 OR o.present)
       WHERE l.workspace=$1 AND l.source=ANY($2) AND l.relation LIKE 'reference:%'
     UNION ALL SELECT c.source,c.target,c.field,o.title,o.revision,o.present
       FROM unnest($3::text[],$4::text[],$5::text[]) c(source,field,target)
-      JOIN joppa.objects o ON o.workspace=$1 AND o.address=c.target";
+      JOIN joppa.objects o ON o.workspace=$1 AND o.address=c.target AND ($6 OR o.present)";
 
 /// Set `references` on each item, sorted by field and target. `types` holds the type of each
 /// item from the board projection.
@@ -20,6 +20,7 @@ pub(super) async fn add(
     workspace: &str,
     items: &mut [Value],
     types: &[Value],
+    all_versions: bool,
 ) -> Result<()> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|i| i["address"].as_str()).collect();
     // Each address once: a duplicate address in the request reads the same references.
@@ -37,8 +38,14 @@ pub(super) async fn add(
         }
     }
     let keys: Vec<&str> = keys.into_iter().collect();
-    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 5] =
-        [&workspace, &keys, &sources, &fields, &targets];
+    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 6] = [
+        &workspace,
+        &keys,
+        &sources,
+        &fields,
+        &targets,
+        &all_versions,
+    ];
     let mut found: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for r in conn.query(REFERENCES, &params).await? {
         let (title, revision) = (r.get::<_, String>(3), r.get::<_, i32>(4));

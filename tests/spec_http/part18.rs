@@ -116,7 +116,15 @@ async fn a_member_archives_a_signal_that_needs_no_work_with_a_reason() -> Result
             !inbox().await?.contains(&signal),
             "mcp={mcp}: still in the Inbox"
         );
-        let object = read(&signal).await?;
+        let archived_call = mcp_call(
+            &w,
+            &w.alex,
+            "joppa_objects",
+            json!({"workspace":w.ws,"address":signal,"all_versions":true}),
+        )
+        .await?;
+        let object: Value =
+            serde_json::from_str(archived_call["content"][0]["text"].as_str().unwrap_or("null"))?;
         ensure!(object["present"] == false, "mcp={mcp}: {object}");
         // The revision headers give the reason of the archive.
         let history = mcp_call(

@@ -140,7 +140,9 @@ async fn an_archived_object_leaves_the_list_of_its_parent() -> Result<()> {
             && !addresses.contains(&"capability:empty".to_string()),
         "{addresses:?}"
     );
-    let read = w.get_as(&w.bot, "address=capability:empty").await?;
+    let read = w
+        .get_as(&w.bot, "address=capability:empty&all_versions=true")
+        .await?;
     ensure!(read["document"]["present"] == false, "{read}");
     Ok(())
 }

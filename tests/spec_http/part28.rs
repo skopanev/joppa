@@ -43,7 +43,9 @@ async fn restricted_operations_refuse_callers_that_the_catalog_does_not_name() -
     let w = world().await?;
     let help = full_catalog();
     let revision = async |address: &str| -> Result<Value> {
-        Ok(w.get(&format!("address={address}")).await?["current_revision"].clone())
+        Ok(w.get(&format!("address={address}&all_versions=true"))
+            .await?["current_revision"]
+            .clone())
     };
     // alex is a human member who did not create the workspace. The agent bot is refused.
     let human_only = "a human member of the workspace is required";
@@ -79,6 +81,17 @@ async fn restricted_operations_refuse_callers_that_the_catalog_does_not_name() -
             &help,
             None,
             json!({"op":"member","id":"newcomer","role":"human"}),
+            &w.alex,
+            human_only,
+        )
+        .await?,
+    );
+    covered.push(
+        check_callers(
+            &w,
+            &help,
+            None,
+            json!({"op":"set_role","id":"newcomer","role":"viewer"}),
             &w.alex,
             human_only,
         )
