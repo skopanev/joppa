@@ -41,6 +41,10 @@ pub(in crate::web) struct ObjectQuery {
     pub(in crate::web) data_any: Option<String>,
     pub(in crate::web) data_all: Option<String>,
     pub(in crate::web) data_none: Option<String>,
+    /// The JSON object of changed, and the keys of empty and filled (node_filter_fields.rs).
+    pub(in crate::web) changed: Option<String>,
+    pub(in crate::web) empty: Option<String>,
+    pub(in crate::web) filled: Option<String>,
     /// A JSON list of 1 to 10 filter objects (node_filter_tiers.rs).
     pub(in crate::web) tiers: Option<String>,
     /// true gives only the total of the list (src/node_counts.rs).
@@ -64,6 +68,9 @@ impl ObjectQuery {
             ("data_any", self.data_any.as_deref()),
             ("data_all", self.data_all.as_deref()),
             ("data_none", self.data_none.as_deref()),
+            ("changed", self.changed.as_deref()),
+            ("empty", self.empty.as_deref()),
+            ("filled", self.filled.as_deref()),
             ("tiers", self.tiers.as_deref()),
         ])
     }
@@ -90,6 +97,9 @@ impl ObjectQuery {
             ("data_any", &self.data_any),
             ("data_all", &self.data_all),
             ("data_none", &self.data_none),
+            ("changed", &self.changed),
+            ("empty", &self.empty),
+            ("filled", &self.filled),
             ("tiers", &self.tiers),
         ];
         let mut keys: Vec<&'static str> = texts

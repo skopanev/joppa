@@ -166,7 +166,7 @@ fn entries(a: &Value, name: &str) -> Result<Option<Vec<Entry>>> {
 }
 
 /// A field name: 1 to 100 ASCII letters, digits, `_` and `-`.
-fn field_name(s: &str) -> bool {
+pub(super) fn field_name(s: &str) -> bool {
     (1..=100).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

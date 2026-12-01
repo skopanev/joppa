@@ -18,16 +18,20 @@
 //! - `data_any`, `data_all` and `data_none` match data fields to sets of values
 //!   (node_filter_sets.rs). `tiers` keeps the nodes of 1 to 10 filters in order
 //!   (node_filter_tiers.rs).
+//! - `changed`, `empty` and `filled` test the change time and the value of data fields.
 //!
 //! The same SQL clause serves every read, with the alias `o` for `joppa.objects`.
 use crate::status_colors::STATUS_TONES;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
+#[path = "node_filter_fields.rs"]
+mod fields;
 #[path = "node_filter_sets.rs"]
 mod sets;
 #[path = "node_filter_sql.rs"]
 mod sql;
+pub use fields::{Changed, journal_time};
 pub use sets::DataSets;
 use sets::list;
 pub use sql::{ASSIGNEE, Bound, Kept, Ranks, SUBTREE, TONE, bind, kept_by_sets};
@@ -54,6 +58,10 @@ pub struct NodeFilter {
     /// True keeps the blocked nodes, false the nodes that are not blocked.
     pub blocked: Option<bool>,
     pub sets: DataSets,
+    /// The last change of a field, and the fields without and with a value (node_filter_fields.rs).
+    pub changed: Option<Changed>,
+    pub empty: Option<Vec<Vec<String>>>,
+    pub filled: Option<Vec<Vec<String>>>,
     /// The filters of each tier, in order. A tier has no tiers.
     pub tiers: Option<Vec<NodeFilter>>,
 }
@@ -140,13 +148,15 @@ impl NodeFilter {
             comment_prefix: text("comment_prefix")?,
             blocked: flag("blocked")?,
             sets: DataSets::parse(a)?,
+            changed: fields::changed(a)?,
+            empty: fields::paths(a, "empty")?,
+            filled: fields::paths(a, "filled")?,
             tiers: sql::tiers(a)?,
         })
     }
 
-    /// The filters of HTTP query text: `kind` and `status` are comma-separated, `depth` is a
-    /// number and `data` is JSON text. An empty `assignee` keeps the unassigned nodes, and any
-    /// `ready` is refused.
+    /// The filters of HTTP query text: comma-separated `kind` and `status`, a number `depth`
+    /// and JSON text filters. An empty `assignee` keeps the unassigned nodes. `ready` is refused.
     pub fn parse_query(pairs: &[(&str, Option<&str>)]) -> Result<Self> {
         let mut map = Map::new();
         for (name, value) in pairs {
@@ -186,6 +196,9 @@ impl NodeFilter {
             || self.keeps().is_some()
             || self.blocked.is_some()
             || self.sets.is_set()
+            || self.changed.is_some()
+            || self.empty.is_some()
+            || self.filled.is_some()
             || self.tiers.is_some()
     }
 

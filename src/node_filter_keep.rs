@@ -57,7 +57,7 @@ impl Kept {
     }
 
     /// The set of the kept nodes, when the filters keep only a set.
-    fn only(&self) -> Option<&BTreeSet<String>> {
+    pub(crate) fn only(&self) -> Option<&BTreeSet<String>> {
         self.set.as_ref().filter(|_| !self.exclude)
     }
 }
@@ -77,6 +77,7 @@ pub(super) async fn narrow(
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
     }
     kept = by_sets(client, workspace, &filter.sets, archived, kept).await?;
+    kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept).await?;
     let Some(wanted) = filter.blocked else {
         return Ok(kept);
     };

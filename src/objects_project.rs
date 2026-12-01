@@ -4,6 +4,8 @@
 //! parts of PART as soon as a part is full.
 use super::*;
 use crate::store::stream::{PART, each};
+#[path = "objects_field_changes.rs"]
+mod field_changes;
 #[path = "objects_project_parts.rs"]
 mod parts;
 use parts::{Pending, delete_links, existing_of, redact, registered_of, stale_sources};
@@ -60,11 +62,12 @@ pub(in crate::store) async fn project(
         // Read each current projection once. History rows never change after insertion.
         let existing = existing_of(client, workspace, step).await?;
         let registered = registered_of(client, workspace, prefix, step).await?;
-        let (docs, revisions, links, ids) = (
+        let (docs, revisions, links, ids, changes) = (
             &mut pending.docs,
             &mut pending.revisions,
             &mut pending.links,
             &mut pending.ids,
+            &mut pending.changes,
         );
         for &address in step {
             let obj = &state.objects[address];
@@ -124,6 +127,8 @@ pub(in crate::store) async fn project(
                         json!({"address":address,"revision":revision.revision,"document":revision}),
                     );
                 }
+                let times = field_changes::changes(&obj.revisions, previous_revision);
+                changes.extend(field_changes::rows(address, times));
             }
             if r.revision > previous_revision || schema_changed {
                 sources.push(address.clone());

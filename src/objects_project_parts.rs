@@ -7,6 +7,7 @@ const DOCS: &str = "INSERT INTO joppa.objects(workspace,address,kind,local_id,re
 const CHANGED: &str = "SELECT x.document::text,r.document::text FROM jsonb_to_recordset($2::text::jsonb) AS x(address text,revision integer,document jsonb) JOIN joppa.object_revisions r ON r.workspace=$1 AND r.address=x.address AND r.revision=x.revision WHERE r.document IS DISTINCT FROM x.document";
 const REVISIONS: &str = "INSERT INTO joppa.object_revisions(workspace,address,revision,document) SELECT $1,x.address,x.revision,x.document FROM jsonb_to_recordset($2::text::jsonb) AS x(address text,revision integer,document jsonb) ON CONFLICT(workspace,address,revision) DO NOTHING";
 const LINKS: &str = "INSERT INTO joppa.object_links(workspace,source,target,relation,revision,when_label) SELECT $1,x.source,x.target,x.relation,x.revision,x.when_label FROM jsonb_to_recordset($2::text::jsonb) AS x(source text,target text,relation text,revision integer,when_label text)";
+const CHANGES: &str = "INSERT INTO joppa.field_changes(workspace,address,field,at) SELECT $1,x.address,x.field,x.at::timestamptz FROM jsonb_to_recordset($2::text::jsonb) AS x(address text,field text,at text) ON CONFLICT(workspace,address,field) DO UPDATE SET at=EXCLUDED.at";
 const IDS: &str = "SELECT joppa.register_item($1,x.kind,x.local_id,$3) FROM jsonb_to_recordset($2::text::jsonb) AS x(kind text,local_id text)";
 
 /// The rows that wait for their write.
@@ -16,6 +17,8 @@ pub(super) struct Pending {
     pub(super) revisions: Vec<Value>,
     pub(super) links: Vec<Value>,
     pub(super) ids: Vec<Value>,
+    /// The change time of each field that new revisions changed (objects_field_changes.rs).
+    pub(super) changes: Vec<Value>,
 }
 
 /// The next part of `rows`: PART rows, or with `all` the rest.
@@ -59,6 +62,9 @@ impl Pending {
         }
         while links && let Some(body) = part(&mut self.links, all) {
             client.execute(LINKS, &[&workspace, &body]).await?;
+        }
+        while let Some(body) = part(&mut self.changes, all) {
+            client.execute(CHANGES, &[&workspace, &body]).await?;
         }
         while let Some(body) = part(&mut self.ids, all) {
             client.execute(IDS, &[&workspace, &body, &prefix]).await?;

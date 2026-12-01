@@ -34,7 +34,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_objects",
-            "Read objects. Without address: a page of items {address, title, status, assignee}. With address: one object with revision, parent, data, status, process, relations and relation_groups, or {items} for 2 to 100. Replies over 256 KB are refused.",
+            "Read objects. Without address: a page of items {address, title, status, assignee}. With address: one object with its data, status and relations, or {items} for 2 to 100.",
             schemas::objects(),
             json!([]),
         ),
@@ -47,7 +47,7 @@ pub(super) fn list() -> Vec<Value> {
         tool(
             "joppa_history",
             "Read the History of a workspace: one entry for each change, open until a member marks it processed.",
-            json!({"workspace":w(),"limit":{"type":"integer","minimum":1,"maximum":100,"description":"default 25"},"cursor":text(CURSOR),"order":{"type":"string","enum":["oldest","newest"],"description":"default oldest"},"after":{"type":"integer","minimum":0,"description":"entries after this position"},"open":{"type":"boolean","description":"only open entries"},"by_alias":text("agent alias"),"op":text("operation"),"kind":text("object type"),"target":text("object address"),"under":text("subtree address")}),
+            json!({"workspace":w(),"limit":{"type":"integer","minimum":1,"maximum":100,"description":"default 25"},"cursor":text(CURSOR),"order":{"type":"string","enum":["oldest","newest"],"description":"default oldest"},"after":{"type":"integer","minimum":0,"description":"after this position"},"open":{"type":"boolean","description":"only open entries"},"by_alias":text("agent alias"),"op":text("operation"),"kind":text("object type"),"target":text("object address"),"under":text("subtree address")}),
             json!([]),
         ),
         tool(
@@ -75,7 +75,7 @@ pub(super) fn list() -> Vec<Value> {
         tool(
             "joppa_help",
             "Read the operation shapes and the rules. Without arguments: the table of contents.",
-            json!({"workspace":text("workspace key or alias, for examples"),"section":{"type":"string","enum":["operations","writing","objects","search","process","examples"],"description":"one section"},"op":text("one operation: its fields and callers"),"kind":text("the example of one type")}),
+            json!({"workspace":text("workspace key or alias, for examples"),"section":{"type":"string","enum":["operations","writing","objects","search","process","examples"],"description":"one section"},"op":text("one operation"),"kind":text("one type")}),
             json!([]),
         ),
     ];

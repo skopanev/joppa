@@ -23,6 +23,9 @@ pub(super) struct SearchQuery {
     data_any: Option<String>,
     data_all: Option<String>,
     data_none: Option<String>,
+    changed: Option<String>,
+    empty: Option<String>,
+    filled: Option<String>,
 }
 
 pub(super) async fn search(
@@ -46,6 +49,9 @@ pub(super) async fn search(
         ("data_any", q.data_any.as_deref()),
         ("data_all", q.data_all.as_deref()),
         ("data_none", q.data_none.as_deref()),
+        ("changed", q.changed.as_deref()),
+        ("empty", q.empty.as_deref()),
+        ("filled", q.filled.as_deref()),
     ]) {
         Ok(filter) => filter,
         Err(e) => return result(Err(e)),
