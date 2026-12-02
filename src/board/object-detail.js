@@ -4,7 +4,7 @@ import {E} from 'board/dom.js';
 import {FILE_ICON,svgIcon} from 'board/icons.js';
 import {button} from 'board/feedback.js';
 import {enableBranchMotion} from 'board/motion.js';
-import {personLabel,when,fileSize} from 'board/format.js';
+import {personLabel,eventDate,when,fileSize} from 'board/format.js';
 import {objectLink} from 'board/links.js';
 import {markdownBlock} from 'board/markdown.js';
 import {workspaceLinksSection} from 'board/workspace-links.js';
@@ -24,8 +24,8 @@ export function fillCommonObject(body,detail){
   // A view without the row Properties button, such as the revision dialog, always shows them.
   const fields=E('div',undefined,'object-details'),fieldsToggle=body.parentElement?.querySelector(':scope > summary .fields-button');
   fields.hidden=!!fieldsToggle&&fieldsToggle.getAttribute('aria-expanded')!=='true';body.prepend(fields);
-  const meta=E('div',undefined,'object-meta');
-  meta.append(E('span','Revision '+r.revision),E('span','Owner: '+personLabel(d.owner||'Unassigned')));fields.append(meta);
+  const meta=E('div',undefined,'object-meta'),at=typeof r.at==='string'&&r.at.trim()?eventDate(r.at):null;
+  meta.append(E('span','Revision '+r.revision),...(at?[E('span',at)]:[]),E('span','Owner: '+personLabel(d.owner||'Unassigned')));fields.append(meta);
   if(full)fields.append(full);
   const verification=detail.process?.verification&&({pass:'Passed',fail:'Failed',unverified:'Unverified'}[detail.process.verification]||detail.process.verification);
   if(verification)fields.append(E('p','Verification: '+verification,'node-meta'));
