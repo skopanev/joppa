@@ -230,7 +230,7 @@ if os.environ.get('DUMP_FAIL') and os.environ['DUMP_FAIL'] in action: sys.exit(1
                 started = ['systemctl daemon-reload', 'systemctl start'] if configured else []
                 self.assertEqual(order, ['runuser -u', 'pg_restore --list'] + started)
                 self.assertEqual(result.returncode, 1 if failure else 0, result.stderr)
-                self.assertIn('pg_dump --format=custom joppa', events.read_text())
+                self.assertIn('pg_dump --format=custom --exclude-table-data=joppa.search_revisions --exclude-table-data=joppa.search_documents --exclude-table-data=joppa.search_state --exclude-table-data=joppa.search_pending joppa', events.read_text())
 
 
 if __name__ == "__main__":

@@ -101,7 +101,12 @@ install -m 755 target/release/joppa /opt/joppa/bin/joppa.next
 # the old service still runs. A new dump replaces the last one only after pg_restore reads it.
 pre_deploy=/var/lib/joppa/joppa.pre-deploy.dump
 partial=$(mktemp "$pre_deploy.XXXXXX")
-if ! runuser -u postgres -- pg_dump --format=custom joppa > "$partial" || \
+if ! runuser -u postgres -- pg_dump --format=custom \
+     --exclude-table-data=joppa.search_revisions \
+     --exclude-table-data=joppa.search_documents \
+     --exclude-table-data=joppa.search_state \
+     --exclude-table-data=joppa.search_pending \
+     joppa > "$partial" || \
    ! pg_restore --list "$partial" >/dev/null; then
     rm -f "$partial"
     echo 'Pre-deploy database dump failed; the old version still runs.' >&2

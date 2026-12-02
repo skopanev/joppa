@@ -12,7 +12,12 @@ flock -n 9 || exit 0
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 temporary=$(mktemp "$backup_dir/.joppa-$stamp.XXXXXX")
 trap 'rm -f "$temporary"' EXIT
-pg_dump --format=custom --no-owner --no-acl --file="$temporary" joppa
+pg_dump --format=custom --no-owner --no-acl \
+    --exclude-table-data=joppa.search_revisions \
+    --exclude-table-data=joppa.search_documents \
+    --exclude-table-data=joppa.search_state \
+    --exclude-table-data=joppa.search_pending \
+    --file="$temporary" joppa
 pg_restore --list "$temporary" >/dev/null
 put() {
     curl --fail --silent --show-error --connect-timeout 10 --max-time 300 \

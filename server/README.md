@@ -65,7 +65,8 @@ Transferred dumps and staging files are removed after use. Interrupted network
 connections can leave a private remote staging directory; the script reports
 cleanup failures so it can be removed after the interrupted deployment ends.
 
-Before it stops the service, each deploy writes a checked custom-format dump to
+Before it stops the service, each deploy writes a checked custom-format dump (excluding
+derived `search_*` table rows while keeping their table definitions) to
 `/var/lib/joppa/joppa.pre-deploy.dump` (root, mode 0600) and replaces the dump of the
 last deploy. When `/etc/joppa/backup.env` exists, it also runs `joppa-backup.service` once.
 A failed dump or backup stops the deploy while the old version still runs.
