@@ -30,6 +30,84 @@ const ID_KEYS: [&str; 6] = [
     "under",
 ];
 
+/// Extract public item IDs from string, comma-separated string, array, or `tiers[*].parent`.
+pub(super) fn collect_item_ids(a: &Value, keys: &[&str]) -> Vec<String> {
+    let mut ids = Vec::new();
+    let push = |v: &Value, out: &mut Vec<String>| match v {
+        Value::String(s) => {
+            for part in s.split(',').map(str::trim) {
+                if !part.is_empty() && !part.contains(':') && part != "*" {
+                    out.push(part.to_owned());
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for s in arr.iter().filter_map(Value::as_str) {
+                for part in s.split(',').map(str::trim) {
+                    if !part.is_empty() && !part.contains(':') && part != "*" {
+                        out.push(part.to_owned());
+                    }
+                }
+            }
+        }
+        _ => {}
+    };
+    for key in keys {
+        push(&a[*key], &mut ids);
+    }
+    if keys.contains(&"parent") {
+        for tier in a["tiers"].as_array().into_iter().flatten() {
+            push(&tier["parent"], &mut ids);
+        }
+    }
+    ids
+}
+
+/// Resolve public item IDs inside one `Value` (`String` or `Array` of strings).
+pub(super) async fn resolve_value(
+    pool: &Pool,
+    workspace: &str,
+    actor: &str,
+    key: &str,
+    value: &mut Value,
+) -> anyhow::Result<()> {
+    match value {
+        Value::String(text) => {
+            let parts: Vec<String> = text.split(',').map(|k| k.trim().to_owned()).collect();
+            if parts
+                .iter()
+                .all(|k| k.is_empty() || k.contains(':') || k == "*")
+            {
+                return Ok(());
+            }
+            let resolved = match key {
+                "address" => store::resolve_or_keep(pool, workspace, actor, &parts).await?,
+                _ => store::resolve_item_ids(pool, workspace, actor, &parts).await?,
+            };
+            *value = json!(resolved.join(","));
+        }
+        Value::Array(items) => {
+            let Some(parts) = items
+                .iter()
+                .map(|v| v.as_str().map(|s| s.trim().to_owned()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Ok(());
+            };
+            if parts
+                .iter()
+                .all(|k| k.is_empty() || k.contains(':') || k == "*")
+            {
+                return Ok(());
+            }
+            let resolved = store::resolve_item_ids(pool, workspace, actor, &parts).await?;
+            *value = json!(resolved);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// The arguments with a workspace, or None when the call has one or needs none.
 pub(super) async fn with_workspace(
     pool: &Pool,
@@ -47,13 +125,7 @@ pub(super) async fn with_workspace(
         out["workspace"] = json!(ws);
         return Ok(Some(out));
     }
-    let ids: Vec<String> = ID_KEYS
-        .iter()
-        .filter_map(|key| a[*key].as_str())
-        .flat_map(|text| text.split(',').map(str::trim))
-        .filter(|key| !key.is_empty() && !key.contains(':') && *key != "*")
-        .map(str::to_owned)
-        .collect();
+    let ids = collect_item_ids(a, &ID_KEYS);
     // A search of every workspace starts from the first of them.
     let all = name == "joppa_search" && a["all_workspaces"] == true;
     out["workspace"] = match (ids.is_empty(), all) {

@@ -12,24 +12,16 @@ mod tiers;
 pub use keep::{Kept, kept_by_sets};
 pub use tiers::{Ranks, bind, tiers};
 
-/// The filters with the descendants of the parent read from the database.
 pub struct Bound {
     workspace: String,
     descendants: Option<Vec<String>>,
-    /// True when the read drops `descendants` instead of keeping them.
     exclude: bool,
     roots: bool,
     filter: NodeFilter,
-    /// The data parameter: the data filter, or with a dimension value or a computed field the
-    /// envelope {data, computed, combination, key} (filter_dimensions.rs, computed_fields.rs).
     data: Option<String>,
-    /// The stored key of the combination that the data filter names.
     pub combination: Option<String>,
-    /// True when `data` is the envelope.
     envelope: bool,
-    /// The number of computed fields that the data filter names.
     computed: usize,
-    /// The tier of each node, when the filter has tiers (node_filter_tiers.rs).
     pub ranks: Option<Ranks>,
 }
 
@@ -68,23 +60,31 @@ async fn plain(
     archived: bool,
 ) -> Result<Bound> {
     anyhow::ensure!(archived || !filter.archived(), ARCHIVED_REFUSAL);
-    // The start of the walk: the parent, or the top of the workspace when only depth is set.
-    let parent = match (filter.parent.as_deref(), filter.depth) {
-        (Some("*") | None, None) => None,
-        (Some("*") | None, Some(_)) => Some(None),
-        (Some(parent), _) => Some(Some(parent)),
-    };
-    let descendants: Option<Vec<String>> = match parent {
-        None => None,
-        Some(parent) => {
-            let rows = client
-                .query(SUBTREE, &[&workspace, &parent, &filter.depth, &archived])
-                .await?;
-            Some(rows.iter().map(|row| row.get(0)).collect())
+    // The start of the walk: multi-parent list, one parent, or the top when only depth is set.
+    let descendants: Option<Vec<String>> = if let Some(parents) = &filter.parents {
+        let rows = client
+            .query(
+                super::lists::SUBTREES,
+                &[&workspace, parents, &filter.depth, &archived],
+            )
+            .await?;
+        Some(rows.iter().map(|row| row.get(0)).collect())
+    } else {
+        let parent = match (filter.parent.as_deref(), filter.depth) {
+            (Some("*") | None, None) => None,
+            (Some("*") | None, Some(_)) => Some(None),
+            (Some(parent), _) => Some(Some(parent)),
+        };
+        match parent {
+            None => None,
+            Some(parent) => {
+                let rows = client
+                    .query(SUBTREE, &[&workspace, &parent, &filter.depth, &archived])
+                    .await?;
+                Some(rows.iter().map(|row| row.get(0)).collect())
+            }
         }
     };
-    // not_data, has_tests, comment_prefix, the data sets and blocked keep a set of addresses,
-    // as a parent does.
     let set = descendants.map(|d| d.into_iter().collect());
     let start = Kept {
         set,
@@ -102,7 +102,7 @@ async fn plain(
         workspace: workspace.to_owned(),
         descendants,
         exclude,
-        roots: roots && filter.parent.is_none() && !filter.narrows(),
+        roots: roots && filter.parent.is_none() && filter.parents.is_none() && !filter.narrows(),
         filter: filter.clone(),
         data,
         combination,

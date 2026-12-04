@@ -4,7 +4,7 @@ use super::schemas::{self, CURSOR, WORKSPACE, text};
 use serde_json::{Value, json};
 
 /// The authoring rules of the text fields, once in the description of joppa_command.
-const AUTHORING_TEXT: &str = "Text fields: each value holds at most the field_max_length of its type (default 1024 characters). Over 1 kb: prefer attach as a file. Prefer English. Follow ASD-STE100 in at least 80% of sentences in each text. Write an object reference as [Title](kind:id). Do not put link lists or progress notes in text fields: use relations and the note op. Read joppa_help section writing.";
+const AUTHORING_TEXT: &str = "Text fields: at most field_max_length (default 1024 chars). Over 1 kb: prefer attach as a file. Prefer English, ASD-STE100 in at least 80% of sentences. Reference objects as [Title](kind:id). Put links in relations and progress in note. See joppa_help section writing.";
 /// The form of a note id, in joppa_command and joppa_batch.
 const NOTE_ID: &str = "A note id has 1 to 120 ASCII letters, digits, \"-\", \"_\" or \".\".";
 /// The text of each request_id parameter.
@@ -40,7 +40,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_record_results",
-            "Record the test results of one commit. Name each test by test:<id> or its public item ID: it binds that one node. A title binds every present test node with that title. The latest record decides a test. The reply gives unbound: the tests with no present test node. unbound does not check under which criterion a test node stands. A full-run record needs unbound: [] before a merge.",
+            "Record test results of one commit by test:<id>, item ID or title. Replies with unbound (must be [] on a full run before merge).",
             json!({"workspace":w(),"commit":text("lowercase git sha"),"results":{"type":"array","minItems":1,"description":"[{test, status, ...fields}]","items":{"type":"object","properties":{"test":text("test:<id>, a public item ID or a title"),"status":text("a test_results status of joppa_tree")},"required":["test","status"]}},"dry_run":{"type":"boolean","description":"check and bind, save nothing"}}),
             json!(["results"]),
         ),
@@ -59,7 +59,7 @@ pub(super) fn list() -> Vec<Value> {
         tool(
             "joppa_command",
             &format!(
-                "Append one operation. Read joppa_help with op for its fields. On an update, send the revision you read and only the changed data fields. Link objects only with the relations map of save_object. Add findings as comments: {{\"op\":\"note\",\"target\":\"kind:id\",\"id\":\"<unique>\",\"text\":\"...\"}}. {NOTE_ID} {AUTHORING_TEXT}"
+                "Append one operation (see joppa_help with op). Send the read revision and changed data fields only. Use relations on save_object for links, and note for comments. {NOTE_ID} {AUTHORING_TEXT}"
             ),
             json!({"workspace":w(),"request_id":text(REQUEST_ID),"command":command_schema()}),
             json!(["request_id", "command"]),

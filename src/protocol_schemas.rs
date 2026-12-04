@@ -23,16 +23,19 @@ fn one_or_list(description: &str) -> Value {
 /// names joppa_objects, so the texts come once.
 fn node_filters(mut schema: Value, full: bool) -> Value {
     let filters = json!({
-        "parent": text("address or item ID: its children, or * for all"),
+        "parent": one_or_list("address, item ID or list: children, or * for all"),
         "depth": {"type":"integer","minimum":1,"maximum":100,"description":"levels below parent"},
         "kind": one_or_list("type name or list"),
         "status": one_or_list(&format!("{TONES} (purple keeps archived nodes)")),
-        "owner": text("member ID in data.owner"),
-        "assignee": text("member ID or agent alias, or \"\" for no assignee"),
+        "owner": one_or_list("member ID or list in data.owner"),
+        "assignee": one_or_list("member ID, alias, \"\" or list"),
         "data": {"type":"object","description":"data it contains, e.g. {\"stage\":\"done\"}"},
         "data_any": {"type":"object","description":"{field or a.b: value or list}: any"},
         "data_all": {"type":"object","description":"as data_any: all"},
         "data_none": {"type":"object","description":"as data_any: none"},
+        "changed": {"type":"object","description":"{field, gt|gte|lt|lte: time}"},
+        "empty": {"type":"array","description":"fields with no value"},
+        "filled": {"type":"array","description":"fields with a value"},
     });
     for (name, value) in filters.as_object().into_iter().flatten() {
         // The search repeats the texts of status and assignee: they name values to send.
@@ -76,9 +79,6 @@ pub(super) fn objects() -> Value {
             "blocked": {"type":"boolean","description":"waits on open work"},
             "order": one_or_list("dependents desc,priority,age"),
             "tiers": {"type":"array","description":"1 to 10 filters, first match first"},
-            "changed": {"type":"object","description":"{field, gt|gte|lt|lte: time}"},
-            "empty": {"type":"array","description":"fields with no value"},
-            "filled": {"type":"array","description":"fields with a value"},
             "all_versions": {"type":"boolean","description":"archived too"},
         }),
         true,

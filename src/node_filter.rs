@@ -1,32 +1,15 @@
-//! The node filters that every read takes in one form: joppa_objects, joppa_search and their
-//! HTTP routes. The filters are `parent` with `depth`, `kind`, `status`, `owner`,
-//! `assignee` and `data`. All filters must match. The removed filter `ready` is refused.
-//!
-//! - `parent` names a node: the read keeps its direct children. `depth: N` keeps the
-//!   descendants at most N levels below it, up to 100. Without a parent address, `depth`
-//!   counts from the top: `depth: 1` keeps the roots. `parent: "*"` keeps every level.
-//! - `kind` and `status` take one value or a list.
-//! - `status` is the stored tone of the node: the rollup tone, else the signal tone. The tone
-//!   `purple` marks archived nodes: a list read with it also keeps the current archived nodes.
-//!   The older name of the tone blue reads as blue (status_colors_alias.rs).
-//! - `owner` is `data.owner` and `assignee` is `data.assignee`. Any node can have both.
-//!   `assignee: ""` keeps the unassigned nodes: data.assignee is null, absent or "".
-//! - `data` is a JSON object that the data of the node contains, as the JSONB operator `@>`. The
-//!   data has the computed fields too.
-//! - `blocked: true` keeps the nodes that wait on unfinished work, `false` the other nodes
-//!   (dependency_sql.rs).
-//! - `data_any`, `data_all` and `data_none` match data fields to sets of values
-//!   (node_filter_sets.rs). `tiers` keeps the nodes of 1 to 10 filters in order
-//!   (node_filter_tiers.rs).
-//! - `changed`, `empty` and `filled` test the change time and the value of data fields.
-//!
-//! The same SQL clause serves every read, with the alias `o` for `joppa.objects`.
+//! Shared node filters for `joppa_objects`, `joppa_search`, `/objects`, and `/search`.
+//! `parent`, `kind`, `status`, `owner`, and `assignee` accept one string or a list of strings.
+//! `assignee: ""` keeps unassigned nodes. `data`, `data_any`, `data_all`, `data_none`, `changed`,
+//! `empty`, `filled`, `blocked`, `has_tests`, `comment_prefix`, and `tiers` compose on alias `o`.
 use crate::status_colors::STATUS_TONES;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
 #[path = "node_filter_fields.rs"]
 mod fields;
+#[path = "node_filter_lists.rs"]
+mod lists;
 #[path = "node_filter_sets.rs"]
 mod sets;
 #[path = "node_filter_sql.rs"]
@@ -41,12 +24,16 @@ pub use sql::{ASSIGNEE, Bound, Kept, Ranks, SUBTREE, TONE, bind, kept_by_sets};
 pub struct NodeFilter {
     /// A node address or public item ID, or `*` for every level.
     pub parent: Option<String>,
+    /// Two or more parent addresses when `parent` is a list.
+    pub parents: Option<Vec<String>>,
     pub depth: Option<i32>,
     pub kinds: Option<Vec<String>>,
     pub statuses: Option<Vec<String>>,
     pub owner: Option<String>,
+    pub owners: Option<Vec<String>>,
     /// A member ID or an agent alias; "" for the unassigned nodes.
     pub assignee: Option<String>,
+    pub assignees: Option<Vec<String>>,
     /// The JSON text of the containment filter.
     pub data: Option<String>,
     /// The JSON text of a data object that a kept node does not contain.
@@ -83,7 +70,7 @@ impl NodeFilter {
             a.get("ready").is_none_or(Value::is_null),
             crate::removed_ops::READY_FILTER
         );
-        let parent = text("parent")?;
+        let (parent, parents) = lists::parents(a)?;
         // A client with an older tool schema sends a number, a boolean or an object as text.
         let depth = match a.get("depth") {
             None | Some(Value::Null) => None,
@@ -94,8 +81,8 @@ impl NodeFilter {
                     .context("depth must be an integer from 1 to 100")? as i32,
             ),
         };
-        // A parent address reads its direct children unless depth asks for more levels.
-        let depth = depth.or_else(|| parent.as_deref().filter(|p| *p != "*").map(|_| 1));
+        let has_parent = parent.as_deref().is_some_and(|p| p != "*") || parents.is_some();
+        let depth = depth.or_else(|| has_parent.then_some(1));
         // A read filter takes the older tone as blue.
         let statuses = list(a, "status")?.map(|tones| {
             (tones.iter())
@@ -109,11 +96,8 @@ impl NodeFilter {
                 STATUS_TONES.join(", ")
             );
         }
-        // An empty assignee keeps the unassigned nodes.
-        let assignee = match a.get("assignee") {
-            Some(Value::String(s)) if s.is_empty() => Some(String::new()),
-            _ => text("assignee")?,
-        };
+        let (owner, owners) = lists::owners(a)?;
+        let (assignee, assignees) = lists::assignees(a)?;
         let object = |name: &str| -> Result<Option<String>> {
             match a.get(name) {
                 None | Some(Value::Null) => Ok(None),
@@ -126,7 +110,6 @@ impl NodeFilter {
                 Some(_) => bail!("{name} filter must be an object"),
             }
         };
-        let data = object("data")?;
         let flag = |name: &str| -> Result<Option<bool>> {
             match a.get(name) {
                 None | Some(Value::Null) => Ok(None),
@@ -137,12 +120,15 @@ impl NodeFilter {
         };
         Ok(Self {
             parent,
+            parents,
             depth,
             kinds: list(a, "kind")?,
             statuses,
-            owner: text("owner")?,
+            owner,
+            owners,
             assignee,
-            data,
+            assignees,
+            data: object("data")?,
             not_data: object("not_data")?,
             has_tests: flag("has_tests")?,
             comment_prefix: text("comment_prefix")?,
@@ -155,8 +141,7 @@ impl NodeFilter {
         })
     }
 
-    /// The filters of HTTP query text: comma-separated `kind` and `status`, a number `depth`
-    /// and JSON text filters. An empty `assignee` keeps the unassigned nodes. `ready` is refused.
+    /// The filters of HTTP query text: comma-separated lists, `depth` and JSON text filters.
     pub fn parse_query(pairs: &[(&str, Option<&str>)]) -> Result<Self> {
         let mut map = Map::new();
         for (name, value) in pairs {
@@ -166,12 +151,13 @@ impl NodeFilter {
             );
             if *name == "assignee" && *value == Some("") {
                 map.insert("assignee".into(), Value::from(""));
+                continue;
             }
             let Some(value) = value.filter(|v| !v.is_empty()) else {
                 continue;
             };
             let value = match *name {
-                "kind" | "status" if value.contains(',') => {
+                "parent" | "kind" | "status" | "owner" | "assignee" if value.contains(',') => {
                     Value::from(value.split(',').map(str::to_owned).collect::<Vec<_>>())
                 }
                 "depth" => Value::from(value.parse::<i64>().unwrap_or(0)),
@@ -187,13 +173,14 @@ impl NodeFilter {
     /// True when a filter other than `parent: "*"` is present.
     pub fn narrows(&self) -> bool {
         self.parent.as_deref().is_some_and(|p| p != "*")
+            || self.parents.is_some()
             || self.depth.is_some()
             || self.kinds.is_some()
             || self.statuses.is_some()
             || self.owner.is_some()
             || self.assignee.is_some()
             || self.data.is_some()
-            || self.keeps().is_some()
+            || self.keeps()
             || self.blocked.is_some()
             || self.sets.is_set()
             || self.changed.is_some()
@@ -202,10 +189,13 @@ impl NodeFilter {
             || self.tiers.is_some()
     }
 
-    /// The filters that a separate read of the kept addresses applies, when one is set.
-    pub fn keeps(&self) -> Option<(&Option<String>, &Option<bool>, &Option<String>)> {
-        (self.not_data.is_some() || self.has_tests.is_some() || self.comment_prefix.is_some())
-            .then_some((&self.not_data, &self.has_tests, &self.comment_prefix))
+    /// True when `node_filter_keep` must run its secondary address query.
+    pub fn keeps(&self) -> bool {
+        self.not_data.is_some()
+            || self.has_tests.is_some()
+            || self.comment_prefix.is_some()
+            || self.owners.is_some()
+            || self.assignees.is_some()
     }
 
     /// True when `status` names the tone of archived nodes: a list read then also keeps the

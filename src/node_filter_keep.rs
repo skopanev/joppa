@@ -70,9 +70,16 @@ pub(super) async fn narrow(
     archived: bool,
     mut kept: Kept,
 ) -> Result<Kept> {
-    if let Some((not_data, has_tests, prefix)) = filter.keeps() {
-        let params: [&(dyn tokio_postgres::types::ToSql + Sync); 5] =
-            [&workspace, &archived, not_data, has_tests, prefix];
+    if filter.keeps() {
+        let params: [&(dyn tokio_postgres::types::ToSql + Sync); 7] = [
+            &workspace,
+            &archived,
+            &filter.not_data,
+            &filter.has_tests,
+            &filter.comment_prefix,
+            &filter.owners,
+            &filter.assignees,
+        ];
         let rows = client.query(KEEPS.as_str(), &params).await?;
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
     }
@@ -129,12 +136,14 @@ pub(super) async fn by_sets(
     Ok(kept)
 }
 
-/// The addresses that not_data ($3), has_tests ($4) and comment_prefix ($5) keep.
+/// The addresses that not_data ($3), has_tests ($4), comment_prefix ($5), owners ($6), and assignees ($7) keep.
 static KEEPS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND (o.present OR $2)
         AND ($3::text IS NULL OR NOT ({} @> $3::text::jsonb))
         AND ($4::boolean IS NULL OR $4=EXISTS(SELECT 1 FROM joppa.objects t WHERE t.workspace=o.workspace AND t.parent=o.address AND t.present AND t.kind IN (SELECT k.key FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') k WHERE b.workspace=o.workspace AND k.value->>'role'='test')))
-        AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM joppa.state_entries n CROSS JOIN LATERAL jsonb_each(n.value->'comments') c WHERE n.workspace=o.workspace AND n.section='notes' AND n.key=o.address AND left(c.key,length($5))=$5 AND NOT COALESCE((c.value->>'withdrawn')::boolean,false)))", crate::computed_fields::DATA_SQL)
+        AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM joppa.state_entries n CROSS JOIN LATERAL jsonb_each(n.value->'comments') c WHERE n.workspace=o.workspace AND n.section='notes' AND n.key=o.address AND left(c.key,length($5))=$5 AND NOT COALESCE((c.value->>'withdrawn')::boolean,false)))
+        AND ($6::text[] IS NULL OR o.owner=ANY($6::text[]))
+        AND ($7::text[] IS NULL OR COALESCE(NULLIF(o.document->'data'->>'assignee',''),'')=ANY($7::text[]))", crate::computed_fields::DATA_SQL)
 });
 
 #[cfg(test)]

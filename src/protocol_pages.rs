@@ -41,6 +41,13 @@ pub async fn search(
     a: &Value,
     embedder: Option<&joppa::embeddings::Embedder>,
 ) -> anyhow::Result<Value> {
+    let resolved;
+    let a = if a["workspace"].as_str().is_some_and(|w| !w.is_empty()) {
+        resolved = super::reads::with_addresses(pool, actor, a, &["parent"]).await?;
+        &resolved
+    } else {
+        a
+    };
     let text = |k: &str| a[k].as_str().with_context(|| format!("missing {k}"));
     // The node filters, in the same form as joppa_objects.
     let filter = joppa::node_filter::NodeFilter::parse(a)?;

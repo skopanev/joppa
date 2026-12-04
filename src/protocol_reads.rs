@@ -30,13 +30,7 @@ pub(super) async fn with_addresses(
         if let Some(ws) = joppa::write_key::current() {
             a["workspace"] = json!(ws);
         } else {
-            let ids: Vec<String> = keys
-                .iter()
-                .filter_map(|key| a[*key].as_str())
-                .flat_map(|text| text.split(',').map(str::trim))
-                .filter(|key| !key.is_empty() && !key.contains(':') && *key != "*")
-                .map(str::to_owned)
-                .collect();
+            let ids = super::workspace::collect_item_ids(&a, keys);
             anyhow::ensure!(!ids.is_empty(), "missing workspace");
             a["workspace"] = json!(store::item_workspace(pool, actor, &ids).await?);
         }
@@ -47,22 +41,18 @@ pub(super) async fn with_addresses(
         .to_owned();
     let workspace = workspace.as_str();
     for key in keys {
-        let Some(text) = a[*key].as_str() else {
-            continue;
-        };
-        let parts: Vec<String> = text.split(',').map(|k| k.trim().to_owned()).collect();
-        if parts
-            .iter()
-            .all(|k| k.is_empty() || k.contains(':') || k == "*")
-        {
-            continue;
+        if let Some(val) = a.get_mut(*key) {
+            super::workspace::resolve_value(pool, workspace, actor, key, val).await?;
         }
-        // An unknown public item ID of an address read stays, so the read names it.
-        let resolved = match *key {
-            "address" => store::resolve_or_keep(pool, workspace, actor, &parts).await?,
-            _ => store::resolve_item_ids(pool, workspace, actor, &parts).await?,
-        };
-        a[*key] = json!(resolved.join(","));
+    }
+    if keys.contains(&"parent")
+        && let Some(tiers) = a.get_mut("tiers").and_then(Value::as_array_mut)
+    {
+        for tier in tiers {
+            if let Some(val) = tier.get_mut("parent") {
+                super::workspace::resolve_value(pool, workspace, actor, "parent", val).await?;
+            }
+        }
     }
     Ok(a)
 }
