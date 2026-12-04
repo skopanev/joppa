@@ -40,6 +40,7 @@ fn capabilities_under_custom_groups_use_normal_owner_rules() {
             title_preview_length: None,
             field_max_length: None,
             done: None,
+            archive_gate: None,
             reset_on_change: None,
             parent_gate: None,
             title: "Initiative".into(),

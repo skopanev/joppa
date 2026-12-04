@@ -94,6 +94,7 @@ pub(crate) async fn write(
             crate::save_merge::merge(&state, &mut value, clean)?;
             let mut command: Command = serde_json::from_value(value)?;
             crate::omitted_links::keep(&state, &mut command);
+            super::archive_gate::check(&*tx, &workspace, &state, actor, &command).await?;
             if let Command::SetRemoteLinks { target, links, .. } = &command {
                 let source = crate::objects::resolve_address(&state, target).to_owned();
                 super::remote::check_links(&*tx, &workspace, actor, &source, links).await?;

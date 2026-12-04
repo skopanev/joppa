@@ -95,6 +95,7 @@ fn schema_supports_custom_grouping_without_a_capability() {
             title_preview_length: None,
             field_max_length: None,
             done: None,
+            archive_gate: None,
             reset_on_change: None,
             parent_gate: None,
             title: "Initiative".into(),

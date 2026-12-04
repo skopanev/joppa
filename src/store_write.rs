@@ -16,6 +16,8 @@ use local_id::generate_free;
 #[path = "store_write_item_ids.rs"]
 mod item_ids;
 pub use item_ids::*;
+#[path = "store_write_archive_gate.rs"]
+mod archive_gate;
 #[path = "store_write_operations.rs"]
 mod operations;
 pub(crate) use operations::*;

@@ -52,28 +52,15 @@ pub fn archive(
     position: u64,
     at: &str,
 ) -> Result<()> {
-    let Command::ArchiveObject {
-        target,
-        revision,
-        reason,
-    } = command
-    else {
+    let Command::ArchiveObject { reason, .. } = command else {
         bail!("archive_object required")
     };
-    let target = resolve_address(w, target).to_owned();
-    ensure!(may_edit_tree(w, actor), "workspace member required");
-    commands::nonempty(reason)?;
-    let old = w.objects.get(&target).context("unknown object")?;
-    let current = old.current().revision;
-    ensure!(
-        current == *revision,
-        "stale object revision on {target}: sent {revision}, current is {current}"
-    );
-    ensure!(
-        old.current().present,
-        "object is absent from the current tree"
-    );
+    let target = archive_gate::precheck(w, actor, command)?;
+    let old = &w.objects[&target];
     let kind = &old.kind;
+    if !w.replaying {
+        archive_gate::check(w, &target, false)?;
+    }
     let has_live_children = w
         .objects
         .values()

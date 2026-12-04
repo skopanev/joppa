@@ -65,6 +65,10 @@ pub struct TreeType {
     /// computed values too (dependency_sql.rs). Without a value only the status rule decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done: Option<serde_json::Map<String, Value>>,
+    /// The typed data field that permits the archive of done work at or below a node of this
+    /// type (objects_archive_gate.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_gate: Option<String>,
     /// The removed list of process fields. Only an older set_tree_schema in the journal has
     /// it: the replay accepts it and nothing reads it. A live write refuses it, no read shows it.
     #[serde(default, skip_serializing)]
