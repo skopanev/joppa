@@ -133,3 +133,50 @@ pub(super) fn link_targets(w: &Workspace, address: &str) -> Vec<String> {
         .map(|t| crate::objects::resolve_address(w, t).to_owned())
         .collect()
 }
+
+/// True when `state` and `previous` keep identical status, rollup, and dimension inputs on all
+/// `dirty` nodes so the stored `test_status`, `rollup`, `dims`, and `dim_tones` columns stay exact.
+pub(super) fn status_inputs_same(
+    state: &Workspace,
+    previous: &Workspace,
+    dirty: &BTreeSet<String>,
+) -> bool {
+    if !std::sync::Arc::ptr_eq(&state.criterion_boundaries, &previous.criterion_boundaries)
+        || !std::sync::Arc::ptr_eq(&state.former_test_titles, &previous.former_test_titles)
+        || state.object_aliases != previous.object_aliases
+    {
+        return false;
+    }
+    let files_same = |a: &str| {
+        state.notes.get(a).is_none_or(|n| n.attachments.is_empty())
+            && previous
+                .notes
+                .get(a)
+                .is_none_or(|o| o.attachments.is_empty())
+    };
+    let dims = crate::filter_dimensions::dimensions(state);
+    if dims != crate::filter_dimensions::dimensions(previous) {
+        return false;
+    }
+    dirty.iter().all(|address| {
+        files_same(address)
+            && match (state.objects.get(address), previous.objects.get(address)) {
+                (Some(new), Some(old)) if std::sync::Arc::ptr_eq(new, old) => true,
+                (Some(new), Some(old)) => {
+                    let (n, o) = (new.current(), old.current());
+                    new.kind == old.kind
+                        && n.present == o.present
+                        && parent(state, address) == parent(previous, address)
+                        && n.data.get("title") == o.data.get("title")
+                        && n.data.get("tests") == o.data.get("tests")
+                        && n.data.get("status") == o.data.get("status")
+                        && link_targets(state, address) == link_targets(previous, address)
+                        && crate::objects::verification(state, address)
+                            == crate::objects::verification(previous, address)
+                        && crate::filter_dimensions::effective_of(state, &dims, address)
+                            == crate::filter_dimensions::effective_of(previous, &dims, address)
+                }
+                _ => false,
+            }
+    })
+}

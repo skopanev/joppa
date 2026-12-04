@@ -228,6 +228,19 @@ async fn a_100_operation_write_key_batch_updates_test_fields_while_keeping_ac_gr
             && last_test["data"]["reporter_name"] == "suite::case_099",
         "unexpected test:t099 state: {last_test}"
     );
+    let st_before = probe::read(&probe::STATUS);
+    store::execute_input(
+        &pool,
+        &ws,
+        "owner",
+        "inproc-no-status-query",
+        &json!({"op":"save_object","kind":"test","id":"t099","revision":2,"data":{"repository":"app"},"reason":"Non-reset field update"}),
+    )
+    .await?;
+    ensure!(
+        probe::read(&probe::STATUS) == st_before,
+        "non-reset test field update re-read joppa.test_results"
+    );
     Ok(())
 }
 

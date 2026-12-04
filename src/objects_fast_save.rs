@@ -49,9 +49,11 @@ pub fn unchanged_in_place(
     commands::identifier(actor)?;
     ensure!(w.members.contains_key(actor), "not a workspace member");
     let old_object = w.objects.get(&key).cloned();
-    let old_overrides = w.document_overrides.clone();
+    let had_override = w.document_overrides.contains(&key);
     let changed = save_into(w, actor, command, position, "", true)?;
-    w.document_overrides = old_overrides;
+    if !had_override && w.document_overrides.contains(&key) {
+        std::sync::Arc::make_mut(&mut w.document_overrides).remove(&key);
+    }
     match old_object {
         Some(obj) => {
             w.objects.insert(key, obj);

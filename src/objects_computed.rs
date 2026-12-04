@@ -50,7 +50,16 @@ pub(in crate::store) async fn update(
     // of `from` status their tones. A write that changes no object and no tone, such as a
     // note, changes no value. A record of results or a check run changes tones only.
     let same = |a: &String| match (state.objects.get(a), previous.objects.get(a)) {
-        (Some(new), Some(old)) => std::sync::Arc::ptr_eq(new, old),
+        (Some(new), Some(old)) if std::sync::Arc::ptr_eq(new, old) => true,
+        (Some(new), Some(old)) => {
+            let (n, o) = (new.current(), old.current());
+            new.kind == old.kind
+                && n.present == o.present
+                && n.parent == o.parent
+                && n.relations == o.relations
+                && state.object_aliases == previous.object_aliases
+                && rules.keys().all(|f| n.data.get(f) == o.data.get(f))
+        }
         (None, None) => true,
         _ => false,
     };

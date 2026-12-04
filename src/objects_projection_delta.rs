@@ -37,6 +37,12 @@ pub(in crate::store) async fn update(
         return Ok(false);
     }
     crate::probe::count(&crate::probe::DELTA);
+    if reports.is_empty() && walk::status_inputs_same(state, previous, &dirty) {
+        stamp(client, workspace, position).await?;
+        super::computed::update(client, workspace, state, previous, &dirty, &BTreeSet::new())
+            .await?;
+        return Ok(true);
+    }
     let types = crate::objects::schema(state).types;
     // A record of results changes the test nodes whose addresses it stores.
     for report in reports {

@@ -104,28 +104,33 @@ pub fn check_save(
         return Ok(());
     }
     ensure!(data.get("tests").is_none(), REFUSAL);
-    let kinds = kinds(w);
-    if !kinds.iter().any(|k| k == kind) {
+    let is_test = w.tree_schema.last().map_or_else(
+        || kinds(w).iter().any(|k| k == kind),
+        |s| s.types.get(kind).is_some_and(|t| t.role == ROLE),
+    );
+    if !is_test {
         return Ok(());
     }
     let rules = crate::test_rules::rules(w)?;
     data["title"]
         .as_str()
         .context("a test node needs a title")?;
+    let same_parent = |o: &std::sync::Arc<crate::objects::Object>| {
+        o.current().present
+            && o.current()
+                .parent
+                .as_deref()
+                .map(|p| crate::objects::resolve_address(w, p))
+                == parent
+    };
+    if w.objects.get(key).is_some_and(same_parent) {
+        return Ok(());
+    }
+    let kinds = kinds(w);
     let siblings = w
         .objects
         .iter()
-        .filter(|(address, o)| {
-            let current = o.current();
-            address.as_str() != key
-                && kinds.contains(&o.kind)
-                && current.present
-                && current
-                    .parent
-                    .as_deref()
-                    .map(|p| crate::objects::resolve_address(w, p))
-                    == parent
-        })
+        .filter(|(a, o)| a.as_str() != key && kinds.contains(&o.kind) && same_parent(o))
         .count();
     ensure!(
         siblings < rules.max_tests,
