@@ -74,6 +74,9 @@ pub fn archive(
         "object is absent from the current tree"
     );
     let kind = &old.kind;
+    if !w.replaying {
+        archive_gate::check(w, &target, false)?;
+    }
     let has_live_children = w
         .objects
         .values()

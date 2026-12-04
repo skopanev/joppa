@@ -192,6 +192,11 @@ impl Checks {
     }
 }
 
+/// True when the node at `address` has a live file with a passing check result.
+pub fn passed(w: &Workspace, address: &str) -> bool {
+    !w.notes.is_empty() && live(w, address).iter().any(|c| c.pass)
+}
+
 /// The live files with a check result of the node at `address`.
 fn live(w: &Workspace, address: &str) -> Vec<Check> {
     let annotation = crate::objects::annotation_address(w, address);
