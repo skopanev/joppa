@@ -26,6 +26,40 @@ pub(crate) async fn register(
     Ok(())
 }
 
+/// Collect the original identity of a saved MCP object for batch registration.
+pub(crate) fn collect_mcp_item(
+    state: &Workspace,
+    command: &Command,
+    out: &mut Vec<(String, String)>,
+) {
+    if let Command::SaveObject(crate::commands::SaveObjectOp { kind, id, .. }) = command {
+        let (k, orig_id) = crate::objects::original_identity(state, kind, id);
+        out.push((k.to_owned(), orig_id.to_owned()));
+    }
+}
+
+/// Register the public item IDs of all saved MCP objects in one batch statement.
+pub(crate) async fn register_batch(
+    client: &impl GenericClient,
+    workspace: &str,
+    state: &Workspace,
+    items: &[(String, String)],
+) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let kinds: Vec<&str> = items.iter().map(|(k, _)| k.as_str()).collect();
+    let ids: Vec<&str> = items.iter().map(|(_, id)| id.as_str()).collect();
+    let prefix = state.reference_prefix.as_deref().unwrap_or(workspace);
+    client
+        .execute(
+            "SELECT joppa.register_item($1,x.kind,x.id,$4) FROM unnest($2::text[],$3::text[]) AS x(kind,id)",
+            &[&workspace, &kinds, &ids, &prefix],
+        )
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn item_ids(
     client: &impl GenericClient,
     workspace: &str,

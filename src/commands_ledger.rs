@@ -1,10 +1,17 @@
-//! Part of `commands`: the ledger inputs before a live save or archive, so the write syncs
-//! only the requirements that it changes (objects_sync_scope.rs). Any other operation syncs
-//! every row.
+//! Part of `commands`: the ledger sync plan before a live write. A non-ledger save in a
+//! migrated workspace skips cloning the requirement ledger and checks only the saved key.
 use super::*;
 
-/// The snapshot before `command`, or None when the write syncs every row.
-pub(super) fn snapshot(w: &Workspace, command: &Command) -> Option<crate::objects::Snapshot> {
+pub(super) enum Plan {
+    NonLedger(String),
+    Scoped(Box<crate::objects::Snapshot>),
+    Full,
+}
+
+pub(super) fn plan(w: &Workspace, command: &Command) -> Plan {
+    if let Some(key) = crate::objects::is_non_ledger_save(w, command) {
+        return Plan::NonLedger(key);
+    }
     let own = match command {
         Command::SaveObject(crate::commands::SaveObjectOp { kind, id, .. }) => {
             crate::objects::address(kind, id)
@@ -12,8 +19,38 @@ pub(super) fn snapshot(w: &Workspace, command: &Command) -> Option<crate::object
         Command::ArchiveObject { target, .. } | Command::RestoreObject { target, .. } => {
             target.clone()
         }
-        _ => return None,
+        _ => return Plan::Full,
     };
     let own = crate::objects::resolve_address(w, &own).to_owned();
-    Some(crate::objects::Snapshot::of(w, Some(&own)))
+    Plan::Scoped(Box::new(crate::objects::Snapshot::of(w, Some(&own))))
+}
+
+pub(super) fn finish(
+    plan: Plan,
+    w: &mut Workspace,
+    actor: &str,
+    command: &Command,
+    position: u64,
+    recorded_at: &str,
+) -> Result<()> {
+    match plan {
+        Plan::NonLedger(key) => {
+            crate::objects::reset_changed_at(w, command, position, recorded_at, Some(&key))
+        }
+        Plan::Scoped(snapshot) => {
+            match snapshot.scope(w) {
+                Some(scope) if scope.requirements.is_empty() && scope.old_keys.is_empty() => {}
+                Some(scope) => {
+                    let at = (position, recorded_at);
+                    crate::objects::sync_scoped(w, (actor, command), at, &scope);
+                }
+                None => crate::objects::sync(w, actor, command, position, recorded_at),
+            }
+            crate::objects::reset_changed(w, command, position, recorded_at)
+        }
+        Plan::Full => {
+            crate::objects::sync(w, actor, command, position, recorded_at);
+            crate::objects::reset_changed(w, command, position, recorded_at)
+        }
+    }
 }

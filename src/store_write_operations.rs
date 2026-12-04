@@ -67,6 +67,7 @@ pub(crate) async fn write(
     let mut events = Vec::new();
     let mut refs = BTreeMap::new();
     let mut results = vec![];
+    let mut mcp_items = Vec::new();
     let batch_id = Uuid::new_v4();
     for (index, operation) in operations.iter().enumerate() {
         let apply = async {
@@ -119,7 +120,7 @@ pub(crate) async fn write(
             let mut position = base_position + events.len() as u64;
             let alias = crate::actor_alias::current();
             // A save that changes nothing keeps the current revision and adds no journal event.
-            if !commands::unchanged_save(&state, actor, &command, position + 1, "")? {
+            if !crate::objects::unchanged_in_place(&mut state, actor, &command, position + 1)? {
                 position += 1;
                 if position == 1 {
                     tx.execute("INSERT INTO joppa.workspaces(id) VALUES($1)", &[&workspace]).await?;
@@ -134,7 +135,7 @@ pub(crate) async fn write(
                 let recorded_at:String=tx.query_one("WITH context AS MATERIALIZED (SELECT set_config('joppa.reference_prefix',$6,true)) INSERT INTO joppa.events(workspace,position,actor,request_id,command,alias) SELECT $1,$2,$3,$4,$5::text::jsonb,$7 FROM context RETURNING recorded_at::text", &[&workspace,&(position as i64),&actor,&event_request,&payload,&state.reference_prefix.as_deref().unwrap_or(&workspace),&alias]).await?.get(0);
                 state.alias = alias.clone();
                 commands::apply_checked(&mut state, actor, &command, position, &recorded_at)?;
-                crate::objects::validate_changed(&state, &previous)?;
+                crate::objects::validate_step(&state, &previous, &command)?;
                 events.push(Event{position,actor:actor.to_owned(),recorded_at,command:command.clone()});
             }
             let mut resolved=serde_json::to_value(&command)?;
@@ -162,7 +163,7 @@ pub(crate) async fn write(
             if let Some(name) = &operation.reference { refs.insert(name.clone(), resolved); }
             let mut result = json!({"position":position,"command":command,"object":saved});
             if mcp {
-                register(&*tx, &workspace, &state, &command).await?;
+                collect_mcp_item(&state, &command, &mut mcp_items);
             } else {
                 result["system_ids"] = item_ids(&*tx, &workspace, &state, &command).await?;
             }
@@ -175,6 +176,8 @@ pub(crate) async fn write(
         }?;
         results.push(apply);
     }
+    crate::objects::validate_changed(&state, &previous)?;
+    register_batch(&*tx, &workspace, &state, &mcp_items).await?;
     ensure_notes(&*tx, &workspace, &mut state, &mut events, base_position).await?;
     let selected = state_rows::affected(&state, Some(&previous))?;
     // The search rows of the reached objects follow later (search_pending.rs).

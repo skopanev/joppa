@@ -42,6 +42,7 @@ pub(super) async fn answer(
     };
     type Key = (String, String, String, i32);
     let mut scores = BTreeMap::<Key, f64>::new();
+    let mut titles = BTreeMap::<Key, String>::new();
     // (exact ID or address, matched by item ID): a kept item ID is reported as queried.
     let mut exact = BTreeMap::<Key, (bool, bool)>::new();
     let rows = candidates::words(&tx, scope, query, flags.all_versions, &bound).await?;
@@ -67,27 +68,36 @@ pub(super) async fn answer(
                 1.0 / (61.0 + rank as f64)
             },
         );
+        titles.insert(key.clone(), row.get(6));
         exact.insert(key, (is_exact, row.get(5)));
     }
     if let Some(vector) = &vector {
         let rows = candidates::nearest(&tx, scope, vector, flags.all_versions, &bound).await?;
         for (rank, row) in rows.iter().enumerate() {
-            *scores
-                .entry((row.get(0), row.get(1), row.get(2), row.get(3)))
-                .or_default() += 1.0 / (61.0 + rank as f64);
+            let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
+            *scores.entry(key).or_default() += 1.0 / (61.0 + rank as f64);
         }
     }
-    // A title that matches the query adds a fixed score before the page (title_boost).
+    // Word candidates carry their titles directly. Fetch titles only for vector-only candidates.
     let named = rows.iter().any(|row| row.get::<_, bool>(4));
     if !named && query.trim().chars().count() >= 3 && !scores.is_empty() {
-        let keys: Vec<Value> = scores
+        let missing: Vec<Value> = scores
             .keys()
+            .filter(|k| !titles.contains_key(*k))
             .map(|(w, k, id, rev)| json!({"workspace": w, "kind": k, "id": id, "rev": rev}))
             .collect();
-        for row in candidates::titles(&tx, &json!(keys).to_string(), flags.all_versions).await? {
-            let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
-            let boost = candidates::title_boost(row.get(4), query);
-            scores.entry(key).and_modify(|s| *s += boost);
+        if !missing.is_empty() {
+            for row in
+                candidates::titles(&tx, &json!(missing).to_string(), flags.all_versions).await?
+            {
+                let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
+                titles.insert(key, row.get(4));
+            }
+        }
+        for (key, score) in &mut scores {
+            if let Some(title) = titles.get(key) {
+                *score += candidates::title_boost(title, query);
+            }
         }
     }
     // An archived object ranks below a live one of the same score.

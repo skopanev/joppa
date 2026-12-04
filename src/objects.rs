@@ -91,3 +91,6 @@ pub(crate) use saved_data::*;
 #[path = "objects_done_rule.rs"]
 mod done_rule;
 use done_rule::check_done_rule;
+#[path = "objects_fast_save.rs"]
+mod fast_save;
+pub use fast_save::*;

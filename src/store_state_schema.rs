@@ -30,6 +30,10 @@ const TYPE_KEYS: [&str; 8] = [
     "done",
 ];
 
+/// The keys of a typed field rule that only future writes or board cards read.
+/// `reset_on_change` changes `contract_hash` of stored objects, so it stays projected.
+const FIELD_KEYS: [&str; 2] = ["key_write", "board"];
+
 /// True when both workspaces have the same projection rules in their schema.
 pub(crate) fn projection_schema_same(state: &Workspace, previous: &Workspace) -> Result<bool> {
     Ok(projected(state)? == projected(previous)?)
@@ -40,6 +44,9 @@ fn projected(w: &Workspace) -> Result<Value> {
     let mut schema = serde_json::to_value(crate::objects::schema(w))?;
     if let Some(map) = schema.as_object_mut() {
         map.retain(|key, _| !REVISION_KEYS.contains(&key.as_str()));
+        if let Some(tr) = map.get_mut("test_results").and_then(Value::as_object_mut) {
+            tr.remove("key_write");
+        }
     }
     for t in schema["types"]
         .as_object_mut()
@@ -48,6 +55,16 @@ fn projected(w: &Workspace) -> Result<Value> {
     {
         if let Some(map) = t.as_object_mut() {
             map.retain(|key, _| !TYPE_KEYS.contains(&key.as_str()));
+            for field in map
+                .get_mut("fields")
+                .and_then(Value::as_object_mut)
+                .into_iter()
+                .flat_map(|f| f.values_mut())
+            {
+                if let Some(rule) = field.as_object_mut() {
+                    rule.retain(|key, _| !FIELD_KEYS.contains(&key.as_str()));
+                }
+            }
         }
     }
     Ok(schema)

@@ -27,6 +27,12 @@ pub(crate) async fn project(
     }
     let mut revisions = vec![];
     for (key, q) in &state.requirements {
+        if previous
+            .and_then(|p| p.requirements.get(key))
+            .is_some_and(|old| std::sync::Arc::ptr_eq(q, old))
+        {
+            continue;
+        }
         for r in &q.revisions {
             let old = previous
                 .and_then(|p| p.requirements.get(key))

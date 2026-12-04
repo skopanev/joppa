@@ -133,6 +133,17 @@ pub(crate) fn typed_save(
 /// revision resets nothing. From the epoch of relations_reset, only the depends_on and related
 /// edges count and a flow never resets; before it, a revision compares its older links.
 pub fn reset_changed(w: &mut Workspace, command: &Command, position: u64, at: &str) -> Result<()> {
+    reset_changed_at(w, command, position, at, None)
+}
+
+/// `reset_changed` scoped to `only` when the write touched at most that one object key.
+pub fn reset_changed_at(
+    w: &mut Workspace,
+    command: &Command,
+    position: u64,
+    at: &str,
+    only: Option<&str>,
+) -> Result<()> {
     let types = schema(w).types;
     let migrated = w.test_rules_migrated;
     // The replay of reset_changed runs after the replaying flag is cleared: read the epoch.
@@ -148,7 +159,10 @@ pub fn reset_changed(w: &mut Workspace, command: &Command, position: u64, at: &s
     // From the epoch of rename_keeps_results, a new title of a test node changes no test.
     let renames = commands::epoch_reached(w, commands::RENAME_KEEPS_RESULTS, position);
     if renames {
-        crate::test_nodes::keep_former_titles(w, &types, position);
+        match only {
+            Some(k) => crate::test_nodes::keep_former_titles_key(w, &types, k, position),
+            None => crate::test_nodes::keep_former_titles(w, &types, position),
+        }
     }
     let quiet = |kind: &str| {
         renames
@@ -180,9 +194,12 @@ pub fn reset_changed(w: &mut Workspace, command: &Command, position: u64, at: &s
             (old != new, content(&old) != content(&new))
         }
     };
-    let changed: Vec<String> = w
-        .objects
-        .iter()
+    let single = only.and_then(|k| w.objects.get_key_value(k)).into_iter();
+    let iter: Box<dyn Iterator<Item = (&String, &std::sync::Arc<Object>)>> = match only {
+        Some(_) => Box::new(single),
+        None => Box::new(w.objects.iter()),
+    };
+    let changed: Vec<String> = iter
         .filter(|(key, o)| {
             o.current().position == position
                 && (any(key)

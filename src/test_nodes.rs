@@ -194,31 +194,45 @@ pub fn untitled(data: &Value, quiet: bool) -> std::borrow::Cow<'_, Value> {
     }
 }
 
+type Types = std::collections::BTreeMap<String, crate::objects::TreeType>;
+
+/// Return the earlier title when `o` is a test node renamed at `position`.
+fn renamed_title(o: &crate::objects::Object, types: &Types, position: u64) -> Option<String> {
+    if o.current().position != position || types.get(&o.kind).is_none_or(|t| t.role != ROLE) {
+        return None;
+    }
+    let before = o.revisions.iter().rev().find(|r| r.position < position)?;
+    let old = before.data["title"].as_str()?;
+    (o.current().data["title"].as_str() != Some(old)).then(|| old.to_owned())
+}
+
 /// Keep the earlier title of each test node that the revision at `position` renames. A result
 /// that an older record stored by that title still counts for the node.
-pub fn keep_former_titles(
-    w: &mut Workspace,
-    types: &std::collections::BTreeMap<String, crate::objects::TreeType>,
-    position: u64,
-) {
+pub fn keep_former_titles(w: &mut Workspace, types: &Types, position: u64) {
     let renamed: Vec<(String, String)> = w
         .objects
         .iter()
-        .filter(|(_, o)| {
-            o.current().position == position && types.get(&o.kind).is_some_and(|t| t.role == ROLE)
-        })
-        .filter_map(|(key, o)| {
-            let before = o.revisions.iter().rev().find(|r| r.position < position)?;
-            let old = before.data["title"].as_str()?;
-            (o.current().data["title"].as_str() != Some(old)).then(|| (key.clone(), old.into()))
-        })
+        .filter_map(|(key, o)| Some((key.clone(), renamed_title(o, types, position)?)))
         .collect();
     for (key, old) in renamed {
-        let titles = std::sync::Arc::make_mut(&mut w.former_test_titles)
-            .entry(key)
-            .or_default();
-        if !titles.contains(&old) {
-            titles.push(old);
-        }
+        record_former_title(w, key, old);
+    }
+}
+
+/// Keep the earlier title of one saved key when `position` renames a test node.
+pub fn keep_former_titles_key(w: &mut Workspace, types: &Types, key: &str, position: u64) {
+    if let Some(o) = w.objects.get(key)
+        && let Some(old) = renamed_title(o, types, position)
+    {
+        record_former_title(w, key.to_owned(), old);
+    }
+}
+
+fn record_former_title(w: &mut Workspace, key: String, old: String) {
+    let titles = std::sync::Arc::make_mut(&mut w.former_test_titles)
+        .entry(key)
+        .or_default();
+    if !titles.contains(&old) {
+        titles.push(old);
     }
 }

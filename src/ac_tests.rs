@@ -41,6 +41,9 @@ impl AcTests {
 /// After a text change of a criterion, its saved test list is a draft until the list
 /// is saved again. The hint tells the writer this.
 pub fn draft_hint(w: &crate::model::Workspace, address: &str) -> Option<String> {
+    if w.test_nodes_migrated || w.test_rules_migrated {
+        return None;
+    }
     let list = listed(w, address)?;
     (!list.tests.is_empty() && list.draft).then(|| {
         format!(

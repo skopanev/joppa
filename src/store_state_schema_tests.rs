@@ -53,3 +53,34 @@ fn a_schema_write_of_a_projection_rule_projects_again() {
     let filters = workspace(2, task(json!({})), json!({"filters": ["stage"]}));
     assert!(!projection_schema_same(&filters, &before).unwrap());
 }
+
+// ac:td2za46y
+#[test]
+fn a_schema_write_of_field_policy_flags_keeps_the_projection() {
+    let fields = json!({"fields": {
+        "repository": {"type": "enum", "values": ["app", "backend"]},
+        "reporter_name": {"type": "text"}
+    }});
+    let before = workspace(
+        1,
+        task(fields),
+        json!({"test_results": {"key_write": false}}),
+    );
+    let updated = json!({"fields": {
+        "repository": {"type": "enum", "values": ["app", "backend"], "key_write": true, "board": true},
+        "reporter_name": {"type": "text", "key_write": true}
+    }});
+    let after = workspace(
+        2,
+        task(updated),
+        json!({"test_results": {"key_write": true}}),
+    );
+    assert!(projection_schema_same(&after, &before).unwrap());
+
+    let reset_edit = json!({"fields": {
+        "repository": {"type": "enum", "values": ["app", "backend"], "reset_on_change": false},
+        "reporter_name": {"type": "text"}
+    }});
+    let after_reset = workspace(2, task(reset_edit), json!({}));
+    assert!(!projection_schema_same(&after_reset, &before).unwrap());
+}

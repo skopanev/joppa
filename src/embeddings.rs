@@ -1,6 +1,9 @@
 //! DeepInfra produces vectors; PostgreSQL stores them. No local inference.
+#[path = "embeddings_cache.rs"]
+mod cache;
 use crate::embeddings_limit::{Breaker, InputFault, Limits, ProviderStatus, is_input_fault};
 use anyhow::{Context, Result, ensure};
+use cache::{Lookup, QueryCache};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -16,6 +19,7 @@ pub struct Embedder {
     endpoint: String,
     limits: Limits,
     breaker: Breaker,
+    cache: QueryCache,
 }
 #[derive(Deserialize)]
 struct Response {
@@ -62,22 +66,35 @@ impl Embedder {
             endpoint,
             limits: Limits::default(),
             breaker: Breaker::default(),
+            cache: QueryCache::default(),
         })
     }
 
-    /// The vector of a search query, or None at once while the breaker is open. None also
-    /// comes after `timeout` or a provider error, and a timeout counts as a failure.
+    /// The vector of a search query, or None at once while the breaker is open. Concurrent
+    /// identical prompts share one in-flight provider request.
     pub async fn embed_query(&self, prompt: &str, timeout: Duration) -> Result<Option<Vec<f32>>> {
         if self.breaker.is_open() {
             return Ok(None);
         }
-        let input = [prompt.to_owned()];
-        match tokio::time::timeout(timeout, self.embed(&input)).await {
-            Ok(Ok(mut vectors)) => Ok(vectors.pop()),
-            Ok(Err(_)) => Ok(None),
-            Err(_) => {
-                self.breaker.fail();
-                Ok(None)
+        match self.cache.acquire(prompt) {
+            Lookup::Wait(mut rx) => {
+                match tokio::time::timeout(timeout, rx.wait_for(Option::is_some)).await {
+                    Ok(Ok(done)) => Ok(done.clone().flatten()),
+                    _ => Ok(None),
+                }
+            }
+            Lookup::Lead(leader) => {
+                let input = [prompt.to_owned()];
+                let out = match tokio::time::timeout(timeout, self.embed(&input)).await {
+                    Ok(Ok(mut vectors)) => vectors.pop(),
+                    Ok(Err(_)) => None,
+                    Err(_) => {
+                        self.breaker.fail();
+                        None
+                    }
+                };
+                leader.finish(out.clone());
+                Ok(out)
             }
         }
     }

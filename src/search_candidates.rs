@@ -62,7 +62,7 @@ pub(super) async fn counts(
 }
 
 /// The word matches, the exact item ID and the exact address or local ID, best first. Each
-/// row gives workspace, kind, local ID, revision (-1 for the current document), exact and item.
+/// row gives workspace, kind, local ID, revision (-1 for the current document), exact, item and title.
 pub(super) async fn words(
     tx: &Transaction<'_>,
     scope: &[String],
@@ -71,36 +71,63 @@ pub(super) async fn words(
     bound: &Bound,
 ) -> Result<Vec<Row>> {
     let (d, r) = (keep("d", 3, bound, 4), keep_rev(3, bound, 4));
+    let terms = "(websearch_to_tsquery('simple',$2) || websearch_to_tsquery('english',$2) || websearch_to_tsquery('russian',$2))";
     let revisions = if all_versions {
-        format!("UNION ALL
-      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,ts_rank_cd(r.terms,q.terms) FROM joppa.search_revisions r,q
-      WHERE r.workspace=ANY($1) AND {r} AND r.terms @@ q.terms AND NOT {COVERED}
+        format!(
+            "UNION ALL
+      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,ts_rank_cd(r.terms,{terms}),r.title FROM joppa.search_revisions r
+      WHERE r.workspace=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}
       UNION ALL
-      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,0::real FROM joppa.search_revisions r
-      WHERE r.workspace=ANY($1) AND {r} AND {} AND NOT {COVERED}", title_match("r"))
+      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,0::real,r.title FROM joppa.search_revisions r
+      WHERE r.workspace=ANY($1) AND {r} AND {} AND NOT {COVERED}",
+            title_match("r")
+        )
     } else {
         String::new()
     };
-    let titles = title_match("d");
-    Ok(tx.query(&format!("WITH q AS (SELECT websearch_to_tsquery('simple',$2) || websearch_to_tsquery('english',$2) || websearch_to_tsquery('russian',$2) AS terms), matches AS (
-      SELECT d.workspace,d.kind,d.local_id,-1 AS rev,false AS exact,false AS item,ts_rank_cd(d.terms,q.terms) AS rank FROM joppa.search_documents d,q
-      WHERE d.workspace=ANY($1) AND {d} AND d.terms @@ q.terms
-      UNION ALL
-      SELECT d.workspace,d.kind,d.local_id,-1,false,false,0::real FROM joppa.search_documents d
-      WHERE d.workspace=ANY($1) AND {d} AND {titles}
-      {revisions}
-      UNION ALL
-      SELECT d.workspace,d.kind,d.local_id,-1,true,true,0::real FROM joppa.item_ids i LEFT JOIN joppa.object_aliases a ON a.workspace=i.workspace AND a.address=i.kind||':'||i.local_id JOIN joppa.search_documents d
+    let exact_branches = if !query.trim().contains(char::is_whitespace) {
+        format!(
+            "UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,true,true,0::real,d.title FROM joppa.item_ids i LEFT JOIN joppa.object_aliases a ON a.workspace=i.workspace AND a.address=i.kind||':'||i.local_id JOIN joppa.search_documents d
       ON d.workspace=i.workspace AND d.kind=COALESCE(split_part(a.target,':',1),i.kind) AND d.local_id=COALESCE(split_part(a.target,':',2),i.local_id)
       WHERE i.id=joppa.short_item_id($2) AND d.workspace=ANY($1) AND {d}
       UNION ALL
-      SELECT d.workspace,d.kind,d.local_id,-1,true,false,0::real FROM joppa.search_documents d
+      SELECT d.workspace,d.kind,d.local_id,-1,true,false,0::real,d.title FROM joppa.search_documents d
       WHERE d.workspace=ANY($1) AND {d}
         AND (d.kind||':'||d.local_id=COALESCE((SELECT target FROM joppa.object_aliases WHERE workspace=d.workspace AND address=$2),$2)
-          OR ($2 ~ '^[a-z0-9]{{8}}$' AND (d.local_id=$2 OR d.kind||':'||d.local_id IN (SELECT target FROM joppa.object_aliases WHERE workspace=d.workspace AND split_part(address,':',2)=$2)))))
-      SELECT workspace,kind,local_id,rev,bool_or(exact),bool_or(item) FROM matches GROUP BY workspace,kind,local_id,rev
-      ORDER BY bool_or(exact) DESC,max(rank) DESC,EXISTS(SELECT 1 FROM joppa.search_documents c WHERE c.workspace=matches.workspace AND c.kind=matches.kind AND c.local_id=matches.local_id) DESC,workspace,kind,local_id,rev"),
-      &params(vec![&scope, &query], &bound.narrows(), bound)).await?)
+          OR ($2 ~ '^[a-z0-9]{{8}}$' AND (d.local_id=$2 OR d.kind||':'||d.local_id IN (SELECT target FROM joppa.object_aliases WHERE workspace=d.workspace AND split_part(address,':',2)=$2))))"
+        )
+    } else {
+        String::new()
+    };
+    let live_first = if all_versions {
+        "EXISTS(SELECT 1 FROM joppa.search_documents c WHERE c.workspace=matches.workspace AND c.kind=matches.kind AND c.local_id=matches.local_id) DESC,"
+    } else {
+        ""
+    };
+    let titles = title_match("d");
+    let sql = format!(
+        "WITH matches AS (
+      SELECT d.workspace,d.kind,d.local_id,-1 AS rev,false AS exact,false AS item,ts_rank_cd(d.terms,{terms}) AS rank,d.title AS title FROM joppa.search_documents d
+      WHERE (d.workspace||'')=ANY($1) AND {d} AND d.terms @@ {terms}
+      UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,false,false,0::real,d.title FROM joppa.search_documents d
+      WHERE d.workspace=ANY($1) AND {d} AND {titles}
+      {revisions}
+      {exact_branches})
+      SELECT workspace,kind,local_id,rev,bool_or(exact),bool_or(item),COALESCE(max(title),'') FROM matches GROUP BY workspace,kind,local_id,rev
+      ORDER BY bool_or(exact) DESC,max(rank) DESC,{live_first}workspace,kind,local_id,rev"
+    );
+    if !all_versions {
+        tx.batch_execute("SET LOCAL enable_seqscan = off").await?;
+    }
+    let rows = tx
+        .query(&sql, &params(vec![&scope, &query], &bound.narrows(), bound))
+        .await;
+    if !all_versions {
+        let _ = tx.batch_execute("SET LOCAL enable_seqscan = on").await;
+    }
+    Ok(rows?)
 }
 
 /// A title of `alias` that holds the whole query, or one of its words with `/`, `:` or `_`,
@@ -186,12 +213,13 @@ pub(super) async fn nearest(
         ORDER BY d.embedding <=> $3::text::vector LIMIT 200)
         {revisions}
       ) c ORDER BY distance,workspace,kind,local_id,rev LIMIT 100"),
-      &params(vec![&scope, &PROFILE, &vector], &bound.narrows(), bound)).await?;
+      &params(vec![&scope, &PROFILE, &vector], &bound.narrows(), bound)).await;
     if !all_versions {
-        tx.batch_execute("SET LOCAL enable_seqscan = on; SET LOCAL enable_bitmapscan = on")
-            .await?;
+        let _ = tx
+            .batch_execute("SET LOCAL enable_seqscan = on; SET LOCAL enable_bitmapscan = on")
+            .await;
     }
-    Ok(rows)
+    Ok(rows?)
 }
 
 #[cfg(test)]

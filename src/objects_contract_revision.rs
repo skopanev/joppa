@@ -164,3 +164,28 @@ pub(crate) fn validate_title_length(w: &Workspace, cmd: &Command) -> Result<()> 
     );
     Ok(())
 }
+
+/// Validate one step inside a batch: O(log N) on the saved node for a non-ledger save,
+/// else full `validate_changed`.
+pub fn validate_step(w: &Workspace, before: &Workspace, command: &Command) -> Result<()> {
+    let rev = |s: &Workspace| s.tree_schema.last().map(|r| r.revision);
+    if rev(w) == rev(before)
+        && w.object_aliases == before.object_aliases
+        && let Some(key) = is_non_ledger_save(w, command)
+        && let Some(schema_rev) = w.tree_schema.last()
+    {
+        let types = &schema_rev.types;
+        if let Some(o) = w.objects.get(&key).filter(|o| o.current().present) {
+            ensure!(
+                types.contains_key(&o.kind),
+                "object type is absent from the tree schema"
+            );
+            validate_required_fields(&types[&o.kind], &o.current().data)?;
+            let parent = o.current().parent.as_deref();
+            parent_valid(types, w, &o.kind, parent, Some(&key))?;
+            parent_cycle(w, &key, parent)?;
+        }
+        return Ok(());
+    }
+    validate_changed(w, before)
+}
