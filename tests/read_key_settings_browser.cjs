@@ -89,6 +89,7 @@ test('read-key-settings: a member creates, copies, regenerates and revokes the r
       assert.equal(await dataCode(first), 200, width + ': the first secret before the regenerate');
 
       await button('Regenerate read key').click();
+      await page.locator('#key-confirm-dialog[open] #key-confirm-accept').click();
       const [second] = await waitSecret(first, width + ': regenerate');
       assert.deepEqual(await secrets(), [second], width + ': one secret after the regenerate');
       assert.match(second, SECRET);

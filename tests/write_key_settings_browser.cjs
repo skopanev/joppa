@@ -49,6 +49,7 @@ test('write-key-settings: a member creates, copies, regenerates and revokes the 
     assert.equal(await mcpStatus(first), 200);
 
     await button('Regenerate write key').click();
+    await page.locator('#key-confirm-dialog[open] #key-confirm-accept').click();
     await page.waitForFunction(prev => {
       const text = document.getElementById('write-key-value')?.textContent?.trim() || '';
       return text.length > 0 && text !== prev;

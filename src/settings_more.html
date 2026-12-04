@@ -1,26 +1,19 @@
-// The theme button works as on the board.
-const theme=$('theme'),systemTheme=window.matchMedia('(prefers-color-scheme: dark)');
-const darkTheme=()=>{const selected=document.documentElement.dataset.theme;return selected==='dark'||selected==='system'&&systemTheme.matches;};
-const updateTheme=()=>{
-  const dark=darkTheme();
-  theme.dataset.dark=String(dark);
-  theme.title=dark?'Switch to light theme':'Switch to dark theme';
-  theme.setAttribute('aria-label',theme.title);
-  document.querySelector('meta[name="theme-color"]').content=dark?'#191c20':'#fffcf5';
-};
-theme.onclick=()=>{
-  const next=darkTheme()?'light':'dark';
-  document.documentElement.dataset.theme=next;
-  try{localStorage.setItem('theme',next);}catch{}
-  updateTheme();
-};
-systemTheme.addEventListener('change',updateTheme);
-updateTheme();
 // Every Editor sees the same controls. Only the signed-in person (/api/me) has no Remove on the
 // own row. A Read-only member sees only Hide from my list and + New workspace: /api/access lists
 // only the workspaces where the person is an Editor.
 let workspaces=[],access=[],me=null;
 const ROLES=[['viewer','Read-only'],['human','Editor']];
+const keyDialog=$('key-confirm-dialog');let confirmKeyAction=null;
+const closeKeyDialog=()=>{confirmKeyAction=null;if(keyDialog.open)keyDialog.close();};
+$('key-confirm-cancel').onclick=closeKeyDialog;
+keyDialog.addEventListener('close',()=>{confirmKeyAction=null;});
+$('key-confirm-accept').onclick=()=>{const run=confirmKeyAction;closeKeyDialog();if(run)run();};
+const askRegenerate=(label,onConfirm)=>{
+  $('key-confirm-title').textContent='Regenerate '+label+'?';
+  $('key-confirm-text').textContent='If you regenerate the '+label+', the current '+label+' stops working at once.';
+  $('key-confirm-accept').textContent='Regenerate '+label;
+  confirmKeyAction=onConfirm;keyDialog.showModal();
+};
 const select=$('workspace-select'),panel=$('workspace-panel');
 const show=()=>{
   const id=select.value,entry=access.find(w=>w.id===id),editor=Boolean(entry);
@@ -56,7 +49,7 @@ const show=()=>{
   // The checkbox shows the flag of the signed-in member for the selected workspace.
   $('hide-workspace').checked=workspaces.some(w=>w.id===id&&w.hidden===true);
   for(const id of ['hide-error','grant-error','rename-error','delete-error'])$(id).textContent='';
-  closeDelete();
+  closeDelete();closeKeyDialog();
   // Only a switch of the workspace reads the keys again, and it clears any shown secret. A
   // Read-only member reads neither key.
   const keyId=editor?id:null;
@@ -78,7 +71,7 @@ const keyBox=(prefix,label)=>{
     busy(button,false);
   };
   $(prefix+'-create').onclick=()=>make($(prefix+'-create'));
-  $(prefix+'-regenerate').onclick=()=>make($(prefix+'-regenerate'));
+  $(prefix+'-regenerate').onclick=()=>askRegenerate(label,()=>make($(prefix+'-regenerate')));
   $(prefix+'-revoke').onclick=async()=>{
     const button=$(prefix+'-revoke'),id=select.value,v=++view;busy(button,true);set(true);err.textContent='';
     try{await send(url(id)+'/revoke','POST',undefined,'Could not revoke the '+label+'.');if(v===view)set(false);}

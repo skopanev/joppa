@@ -52,6 +52,10 @@ try{
 #read-key-actions,#write-key-actions{flex-wrap:wrap}
 #read-key-actions[hidden],#read-key-secret[hidden],#write-key-actions[hidden],#write-key-secret[hidden]{display:none}
 #read-key-value,#write-key-value{flex:1;min-width:0;overflow-wrap:anywhere;user-select:all;font-family:ui-monospace,monospace;font-size:.85em}
+#key-confirm-dialog p{margin:0 0 1em}
+#key-confirm-dialog .row{flex-wrap:wrap}
+#key-confirm-dialog .row button{margin-top:0}
+#key-confirm-accept{color:var(--fail);border-color:var(--fail)}
 
 .back-link{color:var(--link);text-decoration:none;white-space:nowrap}
 /* Rename and New workspace sit next to the workspace drop-down, as header controls. */
@@ -139,6 +143,11 @@ try{
       </div>
     </section>
   </div>
+  <dialog id="key-confirm-dialog" class="copy-dialog" aria-labelledby="key-confirm-title">
+    <h2 id="key-confirm-title"></h2>
+    <p id="key-confirm-text"></p>
+    <div class="row"><button id="key-confirm-accept" class="action" type="button"></button><button id="key-confirm-cancel" class="action" type="button">Cancel</button></div>
+  </dialog>
 </main>
 <script>
 // The page reads two lists and the signed-in person: the workspaces of the session, and the
@@ -158,3 +167,21 @@ const send=async(url,method,body,failure)=>{
   if(!response.ok)throw Error(value.error||failure);
   return value;
 };
+// The theme button works as on the board.
+const theme=$('theme'),systemTheme=window.matchMedia('(prefers-color-scheme: dark)');
+const darkTheme=()=>{const selected=document.documentElement.dataset.theme;return selected==='dark'||selected==='system'&&systemTheme.matches;};
+const updateTheme=()=>{
+  const dark=darkTheme();
+  theme.dataset.dark=String(dark);
+  theme.title=dark?'Switch to light theme':'Switch to dark theme';
+  theme.setAttribute('aria-label',theme.title);
+  document.querySelector('meta[name="theme-color"]').content=dark?'#191c20':'#fffcf5';
+};
+theme.onclick=()=>{
+  const next=darkTheme()?'light':'dark';
+  document.documentElement.dataset.theme=next;
+  try{localStorage.setItem('theme',next);}catch{}
+  updateTheme();
+};
+systemTheme.addEventListener('change',updateTheme);
+updateTheme();
