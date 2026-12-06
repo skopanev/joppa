@@ -1,7 +1,19 @@
 # MCP read contract
 
-This file gives the exact shape of the MCP reads. It matches `requirement:read-contract`.
-MCP reads have one shape. There is no `verbose` switch.
+This file gives the exact shape of the MCP reads and writes. It matches `requirement:read-contract`.
+MCP has no `verbose` switch. Callers pin a published reply-contract revision with
+`contract_revision` (`1` or `2`, default `2`):
+
+1. Per tool call in `params.arguments.contract_revision`.
+2. Per HTTP request in header `X-Joppa-Contract-Revision`.
+3. Per session at `initialize` in `params.contract_revision` (echoed in `mcp-session-id` and
+   stored per bearer credential).
+4. Omitted `contract_revision` uses the latest revision (`2`).
+
+Joppa keeps at least the last 10 published reply-contract revisions working concurrently.
+Any call with an older or unknown `contract_revision` fails explicitly and names the oldest
+supported revision. Every MCP reply uses deterministic alphabetical key order (`BTreeMap`) and
+compact single-line JSON with no byte ceiling.
 
 ## Common rules
 
@@ -9,7 +21,8 @@ MCP reads have one shape. There is no `verbose` switch.
   `next_cursor` means the last page.
 - Send the `next_cursor` value back as `cursor` (lists) or `comments_cursor`.
 - Keys whose value is `null`, `""`, `[]` or `{}` are omitted, except inside `document`,
-  `data`, `command`, `remote_links` and `relations`. Those stay byte for byte as stored. `false` and `0` stay.
+  `remote_links` and `relations`. Those stay byte for byte as stored, while `data` omits null
+  and empty values and keeps `"data": {}` on an empty object. `false` and `0` stay.
 - A top-level `items: []` stays when a list is empty.
 - Read an omitted key as empty: no value, no list, no map, `0`.
 - No key repeats another key, the address or the request. No read gives `workspace` or
@@ -18,10 +31,8 @@ MCP reads have one shape. There is no `verbose` switch.
   request named an alias of the object.
 - No key gives a default value: a flag shows only when it is `true`. Read a missing flag as
   `false`.
-- An MCP reply with an `items` or a `files` list holds at most 256 KB (262144 bytes). A
-  larger list is refused:
-  `reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit`.
-  A read of one object without such a list comes in full, because one field can hold 256 KiB.
+- Every MCP tool reply emits compact JSON of the complete requested answer, with no byte
+  ceiling and no indentation.
 - Each MCP read takes a public item ID such as `joppa-R-DP6KXM62` where it takes an
   address: `address`, `parent`, `related_to` and `relations_of` of `joppa_objects`, and `parent`
   of `joppa_search`. A read of one object by its item ID gives its
@@ -116,10 +127,11 @@ Reply item: the address and each named path, also when its value is empty.
 {"address": "ac:a", "revision": 3, "present": true, "process.verification": null}
 ```
 
-List fields: `address`, `data`, `kind`, `id`, `revision`, `parent`, `title`, `owner`,
-`at`, `body`, `signal`, `present`, `note_status`, `status`, `process`, `children`,
-`child_counts`, `relations`. The removed keys `work_ready` and `waits_for` are refused:
-`work_ready was removed`.
+List fields: `address`, `archived`, `data`, `computed`, `kind`, `id`, `revision`, `parent`,
+`title`, `owner`, `at`, `body`, `signal`, `present`, `note_status`, `status`, `process`,
+`children`, `child_counts`, `relations`, `parent_hash`, `parent_hash_current`, `parent_changed`,
+`contract_hash`, `excerpt`, `data_keys`, `status_label`, `blocked`, `dependents`. The removed
+keys `work_ready` and `waits_for` are refused: `work_ready was removed`.
 
 `child_counts` comes from the status projection of the last write. It has one entry for each
 type of the present direct children that have a tone, in the order of the type index:
@@ -323,8 +335,9 @@ request:
   `positions` marks all entries or none, and its reply gives `positions` and no `reason`.
 - `joppa_list` gives `{id, title}` for each workspace, and `hidden: true` only for a
   workspace that you hide. One statement reads the page and `total`.
-- A `joppa_search` result gives `address`, `title`, `revision` and `excerpt`, the
-  first text of the object (`body` or `text`, at most 200 characters). It has no `score`.
+- A `joppa_search` result in `contract_revision: 2` gives `address`, `title` and `excerpt`
+  (the first text of the object, at most 200 characters). Under `contract_revision: 1`, it also
+  gives `revision`. It has no `score`.
   `fields` names the keys of each hit: `title`, `excerpt`, `revision` and `status` (the
   tone). Another key is refused. It has no `kind`, `id` or `system_id`, no `req` on a requirement, and
   `workspace` only with `all_workspaces: true`. `historical`, `archived` and `exact_id`
@@ -358,12 +371,16 @@ refused with `unknown link relation`.
 
 ## Writes
 
-`joppa_command` and `joppa_batch` give `position`, `command` and `object`, without
-`summary` or `system_ids`. When `object` gives `{address, revision}`, `command` gives only
-its `op`. When the saved object has a parent, `object` also gives `parent_revision`, the
-current revision of the parent. `replayed: true` marks a retry; a first write gives no `replayed`. A
-`set_tree_schema` result gives `schema_revision`, the new schema revision, and its `command`
-without the sent types. `joppa_attach` gives the `file`, and `joppa_attachments` the `files`,
+Under `contract_revision: 2` (default), `joppa_command` and `joppa_batch` return flat thin
+receipts without echoing `command`, `reason`, `summary`, `system_ids` or an `object` wrapper:
+
+- `save_object`, `archive_object` and `restore_object` return `{"address": "kind:id", "position": N, "revision": R}`.
+- `set_tree_schema` returns `{"position": N, "schema_revision": R}`.
+- `note`, `withdraw_note`, `detach` and `set_remote_links` return `{"address": "kind:id", "position": N}`.
+- `joppa_batch` returns `{"results": [...]}` with one flat receipt per operation.
+
+Under `contract_revision: 1`, write receipts keep the legacy `{command, object, position}`
+shape. `replayed: true` marks a retry, and a first write gives no `replayed`. `joppa_attach` gives the `file`, and `joppa_attachments` the `files`,
 each with its `hash` and a download `url`. Both read the attachments of the target directly.
 With `removed: true`, `joppa_attachments` also gives the files detached in the last 14 days,
 after the current files, newest detach first, each with `removed: true` and `removed_at`.

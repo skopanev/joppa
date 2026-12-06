@@ -159,11 +159,15 @@ async fn a_detail_gives_child_counts_and_references_only_with_fields() -> Result
     ensure!(
         detail.get("child_counts").is_none()
             && detail.get("references").is_none()
-            && detail["relation_groups"] == json!([{"relation":"related","kind":"note","count":1}]),
+            && detail.get("relation_groups").is_none(),
         "{detail}"
     );
-    let named = json!({"address":"ac:a","fields":["child_counts","references"]});
+    let named = json!({"address":"ac:a","fields":["child_counts","references","relation_groups"]});
     let named = read(named).await?.map_err(anyhow::Error::msg)?;
+    ensure!(
+        named["relation_groups"] == json!([{"relation":"related","kind":"note","count":1}]),
+        "{named}"
+    );
     let list = json!({"parent":"requirement:r","fields":["child_counts"]});
     let list = read(list).await?.map_err(anyhow::Error::msg)?;
     let item = list["items"].as_array().into_iter().flatten();

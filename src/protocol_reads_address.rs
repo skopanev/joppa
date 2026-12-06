@@ -124,7 +124,8 @@ pub(super) async fn read<'a>(
 }
 
 fn detail_key(field: &str) -> bool {
-    rc::DETAIL_FIELDS.contains(&rc::head(field))
+    !matches!(field, "current_revision" | "historical")
+        && rc::DETAIL_FIELDS.contains(&rc::head(field))
 }
 
 /// The named fields of one revision: list fields, detail keys and document fields. The

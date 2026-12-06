@@ -1,6 +1,7 @@
 //! requirement:read-contract, the pure shape rules without a server.
 use joppa::read_compact::{
-    check_fields, detail, list_item, page, revision, strip_empty, strip_reply,
+    check_fields, detail, detail_for, list_item, page, revision, strip_empty, strip_empty_v2,
+    strip_reply,
 };
 use serde_json::json;
 
@@ -8,15 +9,18 @@ use serde_json::json;
 #[test]
 fn empty_keys_go_outside_authored_data_and_false_and_0_stay() {
     let mut reply = json!({"a":null,"b":"","c":[],"d":{},"e":false,"f":0,
-        "g":{"h":null,"i":1},"document":{"data":{"note":null,"projects":[]}},"data":{"x":""},
-        "command":{"y":null},"remote_links":[{"target":"ac:x","revision":null,"status":{}}]});
+        "g":{"h":null,"i":1},"document":{"data":{"note":null,"projects":[]}},
+        "remote_links":[{"target":"ac:x","revision":null,"status":{}}]});
     strip_empty(&mut reply);
     assert_eq!(
         reply,
         json!({"e":false,"f":0,"g":{"i":1},"document":{"data":{"note":null,"projects":[]}},
-            "data":{"x":""},"command":{"y":null},
             "remote_links":[{"target":"ac:x","revision":null,"status":{}}]})
     );
+    let mut data_v2 =
+        json!({"title":"A","empty":"","nil":null,"arr":[],"obj":{},"zero":0,"flag":false});
+    strip_empty_v2(&mut data_v2);
+    assert_eq!(data_v2, json!({"title":"A","zero":0,"flag":false}));
     assert_eq!(
         strip_reply(json!({"items":[],"next_cursor":null})),
         json!({"items":[]})
@@ -105,14 +109,13 @@ fn a_detail_gives_each_fact_once() {
     // child_counts come only with fields, and an object without comments has no count.
     assert_eq!(
         detail(reply.clone(), "ac:a", None).unwrap(),
-        json!({"revision":4,"parent":"requirement:r","data":{"title":"A","note":null},
-            "status":{"label":"Checks passed","tone":"green"},
-            "relations":{"related":{"edges":[{"to":"ac:b","title":"B"}]},
-                "depends_on":{"edges":[{"to":"task:t","title":"T","revision":3,
-                    "current_revision":5,"present":false}]}},
-            "relation_groups":[{"relation":"related","kind":"task","count":2}],
-            // The annotation address repeats the address.
-            "process":{"verification":"pass"}})
+        json!({"parent":"requirement:r","data":{"title":"A"},
+            "relations":{"related":{"edges":[{"to":"ac:b"}]},
+                "depends_on":{"edges":[{"to":"task:t","revision":3}]}}})
+    );
+    assert_eq!(
+        detail_for(reply.clone(), "ac:a", None, 1).unwrap()["revision"],
+        4
     );
     // A read by an alias names the address that the alias resolves to.
     assert_eq!(

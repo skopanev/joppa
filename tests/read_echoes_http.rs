@@ -34,13 +34,12 @@ async fn mcp_replies_repeat_no_fact_and_echo_no_argument() -> Result<()> {
     .await?;
     ensure!(
         schema["schema_revision"] == revision + 1
-            && schema["command"] == json!({"op":"set_tree_schema","revision":revision})
-            && absent(&schema, &["summary", "system_ids"]),
+            && absent(&schema, &["command", "object", "summary", "system_ids"]),
         "{schema}"
     );
     let tree = read(&w, "joppa_tree", json!({})).await?;
     ensure!(tree["schema"]["revision"] == revision + 1, "{tree}");
-    // An object write gives no summaries and no public IDs, also inside a batch.
+    // An object write gives no command, summaries or public IDs, also inside a batch.
     let saved = write(
         &w,
         &w.bot,
@@ -50,7 +49,9 @@ async fn mcp_replies_repeat_no_fact_and_echo_no_argument() -> Result<()> {
     )
     .await?;
     ensure!(
-        saved["object"]["address"] == "task:t" && absent(&saved, &["summary", "system_ids"]),
+        saved["address"] == "task:t"
+            && saved["revision"] == 1
+            && absent(&saved, &["command", "object", "summary", "system_ids"]),
         "{saved}"
     );
     for half in 0..2 {
@@ -143,7 +144,12 @@ async fn mcp_replies_repeat_no_fact_and_echo_no_argument() -> Result<()> {
         "{found}"
     );
     // The test results decide a criterion: its process gives no run status or revision.
-    let ac = w.object("ac:a").await?;
+    let ac = read(
+        &w,
+        "joppa_objects",
+        json!({"address":"ac:a","fields":["process"]}),
+    )
+    .await?;
     ensure!(
         absent(
             &ac["process"],
@@ -159,12 +165,18 @@ async fn mcp_replies_repeat_no_fact_and_echo_no_argument() -> Result<()> {
     );
     // A requirement gives no copy of its current revision and no review_required.
     let requirement = w.object("requirement:r").await?;
+    let req_proc = read(
+        &w,
+        "joppa_objects",
+        json!({"address":"requirement:r","fields":["process"]}),
+    )
+    .await?;
     ensure!(
         absent(
-            &requirement["process"],
+            &req_proc["process"],
             &["summary", "verification", "revision"]
         ) && requirement["revision"].is_u64()
-            && absent(&requirement, &["review_required"])
+            && absent(&requirement, &["review_required", "process"])
             && absent(&ac, &["review_required"]),
         "{requirement}"
     );

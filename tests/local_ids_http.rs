@@ -31,12 +31,13 @@ async fn ok(w: &World, command: Value) -> Result<Value> {
 
 /// The address of a saved object in a reply.
 fn address(reply: &Value) -> &str {
-    reply["object"]["address"].as_str().unwrap_or("")
+    reply["address"].as_str().unwrap_or("")
 }
 
 /// The title, the revision and the status tone of `address` in joppa_objects.
 async fn kept(w: &World, address: &str) -> Result<(Value, Value, Value)> {
-    let read = w.object(address).await?;
+    let args = json!({"address":address,"all_versions":true,"contract_revision":1});
+    let read = w.mcp(&w.bot, "joppa_objects", args).await?.map_err(msg)?;
     Ok((
         read["data"]["title"].clone(),
         read["revision"].clone(),

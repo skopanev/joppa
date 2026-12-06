@@ -104,16 +104,18 @@ async fn cycle_terminates_and_plain_and_card_shapes_stay_compact() -> Result<()>
         );
     }
 
-    // Card read without fields omits blocked=false and dependents=0, and includes them when true / >0.
+    // Default card read omits blocked and dependents; fields reads them.
     let card_plain = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"task:plain"})).await?;
-    ensure!(
-        card_plain.get("blocked").is_none() && card_plain.get("dependents").is_none(),
-        "unblocked card leaked false/0: {card_plain}"
-    );
     let card_e = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"task:e"})).await?;
+    let dep_e = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"task:e","fields":["blocked","dependents"]})).await?;
     ensure!(
-        card_e["blocked"] == true && card_e["dependents"] == 1,
-        "blocked card missing active facts: {card_e}"
+        card_plain.get("blocked").is_none()
+            && card_plain.get("dependents").is_none()
+            && card_e.get("blocked").is_none()
+            && card_e.get("dependents").is_none()
+            && dep_e["blocked"] == true
+            && dep_e["dependents"] == 1,
+        "card dependency check: {card_plain} {card_e} {dep_e}"
     );
     Ok(())
 }

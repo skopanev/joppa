@@ -3,7 +3,7 @@
 # ac:flg87alq: the MCP note receipt names the note and echoes no text.
 noted = mcp('joppa_command', {'workspace':ws,'request_id':'agent-note',
     'command':{'op':'note','target':'requirement:key','id':'agent-note','text':'Agent note'}})
-assert noted['command'] == {'op':'note','target':'requirement:key','id':'agent-note'}, noted
+assert noted['address'] == 'requirement:key' and 'command' not in noted, noted
 readback = mcp('joppa_objects', {'workspace':ws,'address':'requirement:key','fields':['comments']})
 assert any(c['id'] == 'agent-note' and c['text'] == 'Agent note' for c in readback['comments']['items'])
 upload = urllib.request.Request(base+'/api/workspaces/'+ws+'/blobs', data=b'Attachment evidence',
@@ -57,8 +57,8 @@ draft = mcp('joppa_command', {'workspace':mcp_ws,'request_id':'mcp-generated',
     'command':{'op':'save_object','kind':'domain','revision':0,'parent':None,
         'data':{'title':'Draft area','owner':'owner'},'reason':'Draft'}})
 # The saved object names the generated ID; the reply gives only the op of the command.
-assert draft['command'] == {'op':'save_object'} and 'replayed' not in draft
-draft_id = draft['object']['address'].split(':',1)[1]
+assert 'command' not in draft and 'replayed' not in draft
+draft_id = draft['address'].split(':',1)[1]
 assert re.fullmatch(r'[a-z0-9]{8}', draft_id), draft_id
 # Item IDs start with a slug of the workspace title, MCP authoring checks.
 assert re.match(r'^mcp-authoring-checks(-[0-9]+)?-D-', request('/api/workspaces/'+mcp_ws+'/objects?address=domain:'+draft_id)[1]['item_id'])
@@ -78,7 +78,7 @@ batch = {'workspace':mcp_ws,'request_id':'mcp-batch','operations':[
 created = mcp('joppa_batch',batch)
 replay = mcp('joppa_batch',batch)
 assert replay['replayed'] and created['results'] == replay['results']
-saved = [result['object']['address'] for result in created['results']]
+saved = [result['address'] for result in created['results']]
 task_req = saved[1].split(':',1)[1]
 task_ac = saved[2].split(':',1)[1]
 parent_of = lambda address: request('/api/workspaces/'+mcp_ws+'/objects?address='+address)[1]['document']['parent']
@@ -94,7 +94,7 @@ mcp('joppa_command', {'workspace':mcp_ws,'request_id':'mcp-open-task','command':
 # A Task is a node: the node filters find it, without an assignee and with its assignee.
 tasks = lambda **filters: [i['address'] for i in mcp('joppa_objects',{'workspace':mcp_ws,'kind':'task',**filters})['items']]
 assert tasks() == [task_id] and tasks(assignee='') == [task_id]
-task_read = mcp('joppa_objects',{'workspace':mcp_ws,'address':task_id})
+task_read = mcp('joppa_objects',{'workspace':mcp_ws,'address':task_id,'fields':['revision','data']})
 assigned = {'op':'save_object','kind':'task','id':'mcp-open-task','revision':task_read['revision'],
     'parent':'ac:'+task_ac,'data':{**task_read['data'],'assignee':'agent'},'reason':'Take the work'}
 mcp('joppa_command', {'workspace':mcp_ws,'request_id':'mcp-task-assign','command':assigned})
@@ -106,8 +106,8 @@ def client(*arguments, stdin=None):
     return json.loads(result.stdout)
 assert client('search','Restore access','--kind','task')['items'][0]['address'] == task_id
 note = json.dumps({'op':'note','target':task_id,'id':'cli-note','text':'Started the build'})
-cli_note = client('command',mcp_ws,'cli-note',stdin=note)['command']
-assert cli_note['op'] == 'note' and 'text' not in cli_note, cli_note  # ac:flg87alq
+cli_note = client('command',mcp_ws,'cli-note',stdin=note)
+assert 'position' in cli_note and 'command' not in cli_note and 'text' not in cli_note, cli_note  # ac:flg87alq
 found = mcp('joppa_search', {'workspace':mcp_ws,'query':'recovery','kind':'requirement'})
 assert not {'mode','semantic_status','embedded','indexed'} & found.keys()
 # ac:h0wbjo1a: an MCP hit gives no score.
@@ -140,11 +140,11 @@ refs=system_ids()
 # MCP lists the revision headers and reads exactly one chosen revision.
 latest=mcp('joppa_objects',{'workspace':ws,'address':'requirement:key'})
 headers=mcp('joppa_objects',{'workspace':ws,'address':'requirement:key','history':True})
-assert latest['revision']==3 and 'revisions' not in latest
-assert headers['current_revision']==3 and headers['total']==3 and 'address' not in headers and [r['revision'] for r in headers['items']]==[1,2,3]
+assert 'revision' not in latest and 'revisions' not in latest
+assert headers['current_revision']==2 and headers['total']==2 and 'address' not in headers and [r['revision'] for r in headers['items']]==[1,2]
 assert latest['data']['body']=='Updated wording' and 'item_id' not in latest
-previous=mcp('joppa_objects',{'workspace':ws,'address':'requirement:key','revision':2})
-assert previous['revision']==2 and 'document' not in previous
+previous=mcp('joppa_objects',{'workspace':ws,'address':'requirement:key','revision':1})
+assert previous['revision']==1 and 'document' not in previous
 assert previous['data']['body']=='</script><script>window.attacked=true</script>'
 def rejected(arguments, token=agent_token):
     response=request('/mcp', {'jsonrpc':'2.0','id':1,'method':'tools/call',

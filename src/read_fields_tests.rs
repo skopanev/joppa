@@ -35,10 +35,10 @@ fn narrow_fields_need_only_the_object_row() {
     assert_eq!(needs, CardNeeds::default());
     let needs = card_needs(Some(&names(&["comments_count", "tags"])));
     assert!(needs.counts && needs.document && !needs.notes && !needs.edges && !needs.groups);
-    // The card counts the comments and the files, and signs and lists nothing.
+    // The default card loads only the document and outgoing edges.
     let card = card_needs(None);
     assert_eq!(card, CardNeeds::CARD);
-    assert!(card.counts && !card.notes && !card.references);
+    assert!(card.document && card.edges && !card.counts && !card.notes && !card.references);
 }
 
 #[test]

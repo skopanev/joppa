@@ -104,11 +104,52 @@ pub fn revision(mut reply: Value, asked: &str) -> Value {
     if let Some(map) = reply.as_object_mut() {
         map.retain(|key, _| REVISION_KEYS.contains(&key.as_str()));
     }
-    strip_reply(reply)
+    let mut out = strip_reply(reply);
+    if out.get("data").is_none() {
+        out["data"] = json!({});
+    }
+    out
 }
 
 /// The revision headers (`history: true`): no copies of the request and no empty keys.
 pub fn headers(mut reply: Value, asked: &str) -> Value {
     drop_copies(&mut reply, asked);
     strip_reply(reply)
+}
+
+/// Minimum-object `contract_revision: 2` card: `data`, `parent`, `present: false` and `relations`.
+pub(super) fn minimum_object(mut reply: Value, asked: &str) -> Value {
+    let mut out = serde_json::Map::new();
+    if let Some(addr) = reply["address"].as_str().filter(|&a| a != asked) {
+        out.insert("address".into(), json!(addr));
+    }
+    let document = &reply["document"];
+    let mut data = document["data"].clone();
+    crate::read_compact::strip_empty_v2(&mut data);
+    out.insert(
+        "data".into(),
+        if data.is_object() { data } else { json!({}) },
+    );
+    if let Some(parent) = document["parent"].as_str().filter(|p| !p.is_empty()) {
+        out.insert("parent".into(), json!(parent));
+    }
+    if document["present"] == false {
+        out.insert("present".into(), json!(false));
+    }
+    let mut relations = reply["relations"].take();
+    if let Some(rmap) = relations.as_object_mut() {
+        for rel in rmap.values_mut() {
+            for edge in rel["edges"].as_array_mut().into_iter().flatten() {
+                if let Some(emap) = edge.as_object_mut() {
+                    emap.remove("title");
+                    emap.remove("current_revision");
+                    emap.remove("present");
+                }
+            }
+        }
+        if !rmap.is_empty() {
+            out.insert("relations".into(), relations);
+        }
+    }
+    Value::Object(out)
 }

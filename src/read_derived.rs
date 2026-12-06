@@ -3,12 +3,14 @@
 use serde_json::{Value, json};
 
 /// The names of the derived fields.
-pub const DERIVED: [&str; 3] = ["excerpt", "data_keys", "status_label"];
+pub const DERIVED: [&str; 4] = ["excerpt", "data_keys", "status_label", "archived"];
 
 /// The fields that a read derives from an item: the first 200 characters of the body with
-/// single spaces, the sorted keys of the data and the computed values, and the status label.
+/// single spaces, the sorted keys of the data and the computed values, the status label, and
+/// whether the node is archived.
 pub fn derived(item: &Value, field: &str) -> Option<Value> {
     Some(match field {
+        "archived" => json!(item["present"] == false),
         "excerpt" => {
             let body = item["body"].as_str().unwrap_or_default();
             let words: Vec<&str> = body.split_whitespace().collect();
@@ -31,6 +33,21 @@ pub fn derived(item: &Value, field: &str) -> Option<Value> {
         },
         _ => return None,
     })
+}
+
+/// Clean `process` by dropping duplicate `annotation_address`, duplicate `status`, and empty keys.
+pub fn clean_process(reply: &Value) -> Value {
+    let mut process = reply["process"].clone();
+    if let Some(map) = process.as_object_mut() {
+        if map.get("annotation_address") == Some(&reply["address"]) {
+            map.remove("annotation_address");
+        }
+        if map.get("status") == Some(&reply["document"]["data"]["status"]) {
+            map.remove("status");
+        }
+    }
+    crate::read_compact::strip_empty(&mut process);
+    process
 }
 
 /// The parent hash facts of an item (parent_hash.rs): its own contract hash, the stamp of its

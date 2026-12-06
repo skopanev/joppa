@@ -1,15 +1,13 @@
-//! The `fields` of MCP object reads (requirement:read-contract). A path names a list field, a
-//! key of the detail read (only for a read by address) or a document field: each other bare
-//! name such as `tags` gives `data.tags`, or null when the data has no such field.
+//! `fields` paths on MCP object reads (requirement:read-contract): list fields, detail keys on
+//! address reads, and document paths (`data.<name>`, or null when absent).
 use crate::store::CardNeeds;
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 
-/// The first path segments that a list item gives itself. `status` is the status tone, and
-/// `relations` gives the stored relations of the item. A read by address gives its detail
-/// relations.
-pub const LIST_FIELDS: [&str; 28] = [
+/// First path segments served directly by a list item.
+pub const LIST_FIELDS: [&str; 29] = [
     "address",
+    "archived",
     "data",
     "computed",
     "kind",
@@ -41,7 +39,7 @@ pub const LIST_FIELDS: [&str; 28] = [
 
 /// The keys of a detail read that a list item does not give. `comments_count` and
 /// `files_count` are system fields: a data field of that name does not change them.
-pub const DETAIL_FIELDS: [&str; 15] = [
+pub const DETAIL_FIELDS: [&str; 17] = [
     "relations",
     "comments",
     "comments_active",
@@ -57,6 +55,8 @@ pub const DETAIL_FIELDS: [&str; 15] = [
     "child_workspace",
     "annotations",
     "result",
+    "current_revision",
+    "historical",
 ];
 
 /// The detail keys that a list read gives too: one batch read of the page loads them, only
@@ -88,11 +88,18 @@ pub fn needs_data(fields: &[String]) -> bool {
     })
 }
 
-/// The facts that a read by address loads for `fields` (ac:1z012wub). Without `fields`, the
-/// MCP card. A list field reads the object row only.
+/// The facts that a read by address loads for `fields` under the active contract revision.
 pub fn card_needs(fields: Option<&[String]>) -> CardNeeds {
+    card_needs_for(fields, crate::contract_revision::current())
+}
+
+/// The facts that a read by address loads for `fields` at `contract_rev`.
+pub fn card_needs_for(fields: Option<&[String]>, contract_rev: u32) -> CardNeeds {
     let Some(fields) = fields else {
-        return CardNeeds::CARD;
+        return match contract_rev {
+            1 => CardNeeds::CARD_V1,
+            _ => CardNeeds::CARD,
+        };
     };
     let mut needs = CardNeeds::default();
     for field in fields {
@@ -142,11 +149,7 @@ pub fn list_needs(fields: Option<&[String]>) -> CardNeeds {
     needs
 }
 
-/// Refuse the first path with an older text field or with a detail key that `known` does not
-/// accept. The text of every object type is `body`, so `description` and `contract` are
-/// refused, also under `data`. `known` accepts the detail keys of a read by address and each
-/// key of a returned document, so a detail key on a list read is refused. Each other bare name
-/// reads `data.<name>`, and an absent field gives null.
+/// Refuse old text fields (`description`, `contract`) and detail keys not accepted by `known`.
 pub fn check_fields(fields: &[String], known: impl Fn(&str) -> bool) -> Result<()> {
     for field in fields {
         let head = head(field);
@@ -181,6 +184,12 @@ pub fn value(item: &Value, detail: Option<&Value>, field: &str) -> Value {
     match detail {
         // `status` is the tone, as in a plain list item; `note_status` names the Inbox state.
         _ if field == "status" => item["signal"]["tone"].clone(),
+        _ if field == "current_revision" || field == "historical" => path(item, field),
+        _ if field == "data" && crate::contract_revision::current() >= 2 => {
+            let mut d = item["data"].clone();
+            crate::read_compact::strip_empty_v2(&mut d);
+            if d.is_object() { d } else { json!({}) }
+        }
         Some(detail) if DETAIL_FIELDS.contains(&head) => path(detail, field),
         _ if LIST_FIELDS.contains(&head) => path(item, field),
         // A bare name reads the authored data, else the computed value.
@@ -191,26 +200,30 @@ pub fn value(item: &Value, detail: Option<&Value>, field: &str) -> Value {
     }
 }
 
-/// An object read by its address with `fields`: its address and each named path. The list
-/// fields have the values of the list item of the object: `children` and `child_counts` too.
-/// `inbox` marks an object of an Inbox type.
+/// Object read by address with `fields`: `"address"` plus each requested path.
 pub fn object_fields(reply: &Value, detail: Option<&Value>, fields: &[String]) -> Value {
-    let document = &reply["document"];
-    let data = &document["data"];
-    // A read of an older revision gives its number. The state fields stay current.
-    let revision = match &document["revision"] {
-        Value::Null => reply["current_revision"].clone(),
-        number => number.clone(),
+    let (document, data) = (&reply["document"], &reply["document"]["data"]);
+    let revision = if document["revision"].is_null() {
+        reply["current_revision"].clone()
+    } else {
+        document["revision"].clone()
+    };
+    let current_revision = if reply["current_revision"].is_null() {
+        revision.clone()
+    } else {
+        reply["current_revision"].clone()
     };
     let inbox = reply["inbox"] == true;
     let note_status = inbox.then(|| data["status"].as_str().unwrap_or("unprocessed"));
+    let process = super::derived::clean_process(reply);
     let item = json!({"address": reply["address"], "kind": reply["kind"], "id": reply["id"],
-    "revision": revision,
+    "revision": revision, "current_revision": current_revision,
+    "historical": reply["historical"] == true,
     "parent": document["parent"], "data": data, "title": data["title"],
     "owner": data["owner"],
     "at": document["at"], "body": data["body"],
     "signal": reply["signal"], "present": document["present"] != false,
-    "note_status": note_status, "process": reply["process"],
+    "note_status": note_status, "process": process,
     "status": crate::read_compact::status(reply), "children": reply["children"],
     "child_counts": reply["child_counts"],
     "parent_hash": reply["parent_hash"], "parent_hash_current": reply["parent_hash_current"],

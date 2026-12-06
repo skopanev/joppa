@@ -90,37 +90,63 @@ async fn an_mcp_write_receipt_echoes_no_text_links_reason_or_question() -> Resul
         json!({"op":"set_tree_schema","revision":revision,"put_types":{"ac":ac},"reason":"Add"});
     let schema = mcp(&w, &w.owner, schema).await?;
     ensure!(
-        schema["command"] == json!({"op":"set_tree_schema","revision":revision})
-            && absent(&schema, &["summary", "system_ids"]),
+        schema["schema_revision"].as_u64() == revision.as_u64().map(|r| r + 1)
+            && absent(&schema, &["command", "object", "summary", "system_ids"]),
         "schema: {schema}"
     );
-    // The note command names the note and not its text.
+    // The note command returns position only, with no command or text echo.
     let note = json!({"op":"note","target":"ac:a","id":"c1","text":"Long finding"});
     let noted = mcp(&w, &w.bot, note).await?;
     ensure!(
-        noted["command"] == json!({"op":"note","target":"ac:a","id":"c1"}),
+        noted["address"] == "ac:a"
+            && noted["position"].is_u64()
+            && absent(&noted, &["command", "object", "summary", "system_ids"]),
         "note: {noted}"
     );
-    // The remote links command gives no links.
+    // The remote links command returns address and position only, with no command or links echo.
     let link = json!({"workspace":v,"target":"ac:x","relation":"related","revision":1});
     let links = json!({"op":"set_remote_links","target":"ac:a","revision":0,"links":[link],
         "reason":"Uses X"});
     let linked = mcp(&w, &w.bot, links).await?;
     ensure!(
-        linked["command"]["op"] == "set_remote_links"
-            && absent(&linked["command"], &["links"])
-            && absent(&linked, &["summary", "system_ids"]),
+        linked["address"] == "ac:a"
+            && linked["position"].is_u64()
+            && absent(&linked, &["command", "object", "summary", "system_ids"]),
         "set_remote_links: {linked}"
     );
-    // The save gives the address and the revision of the object, and not the question.
+    // Save, archive and restore give flat address, position and revision only.
     let (save, revision) = save_a(&w, "Agent body").await?;
     let saved = mcp(&w, &w.bot, save).await?;
+    let next_rev = revision.as_u64().map(|r| r + 1);
     ensure!(
-        saved["object"]["address"] == "ac:a"
-            && saved["object"]["revision"].as_u64() == revision.as_u64().map(|r| r + 1)
-            && absent(&saved["object"], &["question"])
-            && absent(&saved, &["summary", "system_ids"]),
+        saved["address"] == "ac:a"
+            && saved["revision"] == json!(next_rev)
+            && absent(&saved, &["command", "object", "summary", "system_ids"]),
         "save: {saved}"
+    );
+    let save_b = json!({"op":"save_object","kind":"ac","id":"temp","revision":0,
+        "parent":"requirement:r","data":{"title":"Temp","owner":"owner"},"reason":"Temp"});
+    mcp(&w, &w.bot, save_b).await?;
+    let arch = mcp(
+        &w,
+        &w.bot,
+        json!({"op":"archive_object","target":"ac:temp","revision":1,"reason":"Long archive reason"}),
+    )
+    .await?;
+    let rest = mcp(
+        &w,
+        &w.bot,
+        json!({"op":"restore_object","target":"ac:temp","revision":2,"reason":"Restore"}),
+    )
+    .await?;
+    ensure!(
+        arch["address"] == "ac:temp"
+            && arch["revision"] == 2
+            && absent(&arch, &["command", "object", "reason"])
+            && rest["address"] == "ac:temp"
+            && rest["revision"] == 3
+            && absent(&rest, &["command", "object", "reason"]),
+        "{arch} {rest}"
     );
     // The mark of the open save entry gives no reason.
     let position = saved["position"].clone();

@@ -139,11 +139,12 @@ async fn each_mcp_reply_gives_no_echo_and_no_default_value() -> Result<()> {
     let first = read(&w, "joppa_command", args.clone()).await?;
     let again = read(&w, "joppa_command", args).await?;
     ensure!(
-        first["command"] == json!({"op":"save_object"})
-            && first["object"]["address"] == "requirement:u"
+        first["address"] == "requirement:u"
+            && first["revision"] == 1
             && first["position"].is_u64()
-            && absent(&first, &["replayed"])
-            && again["replayed"] == true,
+            && absent(&first, &["command", "object", "replayed"])
+            && again["replayed"] == true
+            && absent(&again, &["command", "object"]),
         "{first} {again}"
     );
     // A file write and the file list give the file and nothing that the request named.

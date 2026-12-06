@@ -8,9 +8,6 @@ mod record_world;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-const CEILING: &str =
-    "reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit";
-
 /// 300 files on ac:a from 300 attach ops, newest last. MCP hides the attach op, so each op goes
 /// through POST /api/workspaces/W/commands. Each file has a name of about 250 characters and the
 /// hash of one stored file.
@@ -54,9 +51,11 @@ async fn joppa_attachments_pages_files_and_refuses_a_reply_above_256_kb() -> Res
     files(&w, &stored["file"]["hash"], &stored["file"]["size"]).await?;
     let world = &w;
     let list = |args: Value| async move { world.mcp(&world.bot, "joppa_attachments", args).await };
-    // All 300 files are above the ceiling. The 2 files of ac:b come.
-    let all = list(json!({"target":"ac:a"})).await?;
-    ensure!(all == Err(CEILING.into()), "{all:?}");
+    // Without limit, all 300 files come whole; ac:b returns its 2 files.
+    let all = list(json!({"target":"ac:a"}))
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    ensure!(all["files"].as_array().map(Vec::len) == Some(300), "{all}");
     let b = list(json!({"target":"ac:b"}))
         .await?
         .map_err(anyhow::Error::msg)?;
@@ -104,21 +103,4 @@ async fn joppa_attachments_pages_files_and_refuses_a_reply_above_256_kb() -> Res
         text.len()
     );
     Ok(())
-}
-
-// ac:jn3hjrnu
-#[test]
-fn a_reply_text_with_a_files_list_above_256_kb_is_refused() {
-    let file = json!({"name":"x".repeat(1000)});
-    let files = json!({"files": vec![file.clone(); 300]});
-    let items = json!({"items": vec![file; 300]});
-    for reply in [files, items] {
-        let refused = joppa::mcp_lean::text(&reply).map_err(|e| e.to_string());
-        assert_eq!(refused, Err(CEILING.to_owned()));
-    }
-    // One object without such a list still comes in full.
-    let one = json!({"data":{"body":"x".repeat(300_000)}});
-    assert!(joppa::mcp_lean::text(&one).is_ok_and(|t| t.len() > 262_144));
-    let small = json!({"files":[{"name":"a.txt"}]});
-    assert!(joppa::mcp_lean::text(&small).is_ok());
 }

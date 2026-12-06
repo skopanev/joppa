@@ -56,7 +56,7 @@ async fn an_identical_save_adds_no_revision_or_journal_event() -> Result<()> {
     let object = json!({"address":t,"revision":4,"parent_revision":parent});
     let http = w.command_as(&w.bot, save(4, title, done.clone())).await?;
     ensure!(http["object"] == object, "{http}");
-    let mcp = mcp_value(&w, "joppa_command", json!({"workspace":w.ws,"request_id":uuid::Uuid::new_v4().to_string(),"command":save(4, title, done.clone())})).await?;
+    let mcp = mcp_value(&w, "joppa_command", json!({"workspace":w.ws,"request_id":uuid::Uuid::new_v4().to_string(),"contract_revision":1,"command":save(4, title, done.clone())})).await?;
     ensure!(mcp["object"] == object, "{mcp}");
     let task = revisions().await?;
     ensure!(

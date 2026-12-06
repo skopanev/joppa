@@ -10,35 +10,79 @@ fn remove(value: &mut Value, keys: &[&str]) {
     }
 }
 
-/// joppa_command and joppa_batch: no changed-object summaries and no public IDs. A schema
-/// write gives the new schema revision, not the type map or the reason that the caller sent.
-/// A note gives no text, and set_remote_links gives no links (ac:flg87alq). A receipt stored
-/// before the MCP write flag can still hold `summary` and `system_ids`.
-pub fn write(mut reply: Value) -> Value {
+/// joppa_command and joppa_batch under the active `contract_revision`.
+pub fn write(reply: Value) -> Value {
+    write_for(reply, crate::contract_revision::current())
+}
+
+/// joppa_command and joppa_batch at `rev` (`1` = legacy receipt, `2` = flat thin receipt).
+pub fn write_for(mut reply: Value, rev: u32) -> Value {
     remove(&mut reply, &["summary", "system_ids"]);
     match reply.get_mut("results").and_then(Value::as_array_mut) {
-        Some(results) => results.iter_mut().for_each(operation),
-        None => operation(&mut reply),
+        Some(results) => results.iter_mut().for_each(|r| operation(r, rev)),
+        None => operation(&mut reply, rev),
     }
     reply
 }
 
-fn operation(result: &mut Value) {
+fn operation(result: &mut Value, rev: u32) {
     remove(result, &["system_ids"]);
-    let command = &result["command"];
-    match command["op"].as_str() {
-        Some("set_tree_schema") => {
-            if let Some(revision) = command["revision"].as_u64() {
-                result["command"] = json!({"op":"set_tree_schema","revision":revision});
-                result["schema_revision"] = json!(revision + 1);
+    if rev == 1 {
+        remove(result, &["v2_object", "v2_address"]);
+        let command = &result["command"];
+        match command["op"].as_str() {
+            Some("set_tree_schema") => {
+                if let Some(revision) = command["revision"].as_u64() {
+                    result["command"] = json!({"op":"set_tree_schema","revision":revision});
+                    result["schema_revision"] = json!(revision + 1);
+                }
             }
+            Some("note") => {
+                result["command"] =
+                    json!({"op":"note","target":command["target"],"id":command["id"]});
+            }
+            Some("set_remote_links") => remove(&mut result["command"], &["links"]),
+            _ => {}
         }
-        Some("note") => {
-            result["command"] = json!({"op":"note","target":command["target"],"id":command["id"]});
-        }
-        Some("set_remote_links") => remove(&mut result["command"], &["links"]),
-        _ => {}
+        return;
     }
+    let mut out = serde_json::Map::new();
+    if !result["position"].is_null() {
+        out.insert("position".into(), result["position"].clone());
+    }
+    if result["replayed"] == true {
+        out.insert("replayed".into(), json!(true));
+    }
+    let command = &result["command"];
+    if result["object"]["address"].is_string() && result["object"]["revision"].is_number() {
+        out.insert("address".into(), result["object"]["address"].clone());
+        out.insert("revision".into(), result["object"]["revision"].clone());
+    } else if result["v2_object"]["address"].is_string() {
+        out.insert("address".into(), result["v2_object"]["address"].clone());
+        out.insert("revision".into(), result["v2_object"]["revision"].clone());
+    } else if matches!(
+        command["op"].as_str(),
+        Some("archive_object" | "restore_object")
+    ) {
+        if let (Some(target), Some(r)) = (command["target"].as_str(), command["revision"].as_u64())
+        {
+            out.insert("address".into(), json!(target));
+            out.insert("revision".into(), json!(r + 1));
+        }
+    } else if command["op"] == "set_tree_schema" || result["schema_revision"].is_number() {
+        let srev = result["schema_revision"]
+            .as_u64()
+            .or_else(|| command["revision"].as_u64().map(|r| r + 1));
+        if let Some(srev) = srev {
+            out.insert("schema_revision".into(), json!(srev));
+        }
+    } else if let Some(addr) = result["v2_address"]
+        .as_str()
+        .or_else(|| command["target"].as_str())
+    {
+        out.insert("address".into(), json!(addr));
+    }
+    *result = Value::Object(out);
 }
 
 /// joppa_history: no echo of open, order, after and limit. An entry gives its own change;
@@ -140,93 +184,5 @@ pub fn links(mut reply: Value, args: &Value) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_schema_write_gives_its_revision_and_no_type_map() {
-        let reply = write(
-            json!({"position":9,"replayed":false,"summary":{"a":1},"system_ids":{},
-            "command":{"op":"set_tree_schema","revision":19,"types":{"ac":{}},"reason":"R"}}),
-        );
-        assert_eq!(
-            reply,
-            json!({"position":9,"replayed":false,"schema_revision":20,
-                "command":{"op":"set_tree_schema","revision":19}})
-        );
-        let batch = write(
-            json!({"results":[{"position":1,"system_ids":{"x":1},"command":{"op":"archive_object"}}],"summary":{}}),
-        );
-        assert_eq!(
-            batch,
-            json!({"results":[{"position":1,"command":{"op":"archive_object"}}]})
-        );
-    }
-
-    // ac:flg87alq
-    #[test]
-    fn a_note_and_a_remote_links_receipt_echo_no_text_and_no_links() {
-        let note =
-            json!({"op":"note","target":"ac:a","id":"c1","text":"Long finding","reply_to":null});
-        let reply = write(json!({"position":3,"command":note,"object":null}));
-        let command = json!({"op":"note","target":"ac:a","id":"c1"});
-        assert_eq!(reply, json!({"position":3,"command":command,"object":null}));
-        let links = json!({"op":"set_remote_links","target":"ac:a","revision":0,
-            "links":[{"to":"ac:x"}],"reason":"Link"});
-        let reply = write(json!({"results":[{"position":4,"command":links}]}));
-        let command = json!({"op":"set_remote_links","target":"ac:a","revision":0,"reason":"Link"});
-        assert_eq!(reply, json!({"results":[{"position":4,"command":command}]}));
-    }
-
-    #[test]
-    fn a_link_item_names_only_what_the_request_did_not_filter() {
-        let reply = links(
-            json!({"direction":"incoming","relation":null,"kind":null,"items":[
-                {"address":"note:a","direction":"incoming","relation":"related","kind":"note","present":true}]}),
-            &json!({"direction":"incoming"}),
-        );
-        assert_eq!(
-            reply,
-            json!({"items":[{"address":"note:a","relation":"related","kind":"note"}]})
-        );
-        let filtered = links(
-            json!({"items":[{"address":"note:a","title":"A","direction":"incoming","relation":"related","kind":"note","present":false}]}),
-            &json!({"relation":"related","kind":"note"}),
-        );
-        assert_eq!(
-            filtered,
-            json!({"items":[{"address":"note:a","title":"A","direction":"incoming","present":false}]})
-        );
-    }
-
-    // ac:hed5l9dd
-    #[test]
-    fn a_link_item_with_fields_gives_its_address_and_the_named_keys() {
-        let item = json!({"address":"ac:b","title":"B","kind":"ac","relation":"related","direction":"outgoing","present":true});
-        let reply = links(json!({"items":[item]}), &json!({"fields":["title"]}));
-        assert_eq!(reply, json!({"items":[{"address":"ac:b","title":"B"}]}));
-        assert!(link_fields(&["title".into(), "when".into()]).is_ok());
-        let refusal = link_fields(&["nope".into()]).unwrap_err().to_string();
-        assert!(refusal.starts_with("unknown field nope; relations_of takes title"));
-    }
-
-    // ac:jkvdy2jl
-    #[test]
-    fn a_history_entry_gives_no_kind_no_repeated_change_and_whole_seconds() {
-        let entries = json!([
-            {"position":1,"at":"2026-11-12 10:11:12.123456+00","op":"save_object","change":"save","kind":"requirement","status":"open","signal":{}},
-            {"position":2,"at":"2026-11-12 10:11:13+00","op":"archive_object","change":"archive_object","status":"processed",
-                "processed":{"at":"2026-11-12 10:12:00.5+00"}}]);
-        let reply = history(json!({"items":entries,"open":false,"order":"oldest"}));
-        assert_eq!(
-            reply,
-            json!({"items":[
-                {"position":1,"at":"2026-11-12 10:11:12+00","op":"save_object","change":"save","status":"open"},
-                {"position":2,"at":"2026-11-12 10:11:13+00","op":"archive_object","status":"processed",
-                    "processed":{"at":"2026-11-12 10:12:00+00"}}]})
-        );
-        let open =
-            history(json!({"items":[{"position":3,"status":"open","op":"note"}],"open":true}));
-        assert_eq!(open, json!({"items":[{"position":3,"op":"note"}]}));
-    }
-}
+#[path = "mcp_shapes_tests.rs"]
+mod tests;

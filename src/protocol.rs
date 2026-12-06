@@ -27,14 +27,18 @@ const WRITING_RULES: &str = include_str!("../docs/writing.md");
 /// are sections of joppa_help.
 const INSTRUCTIONS: &str = include_str!("../docs/agent-instructions.txt");
 
-pub async fn handle(
+pub async fn handle_with(
     pool: &Pool,
     actor: &str,
     msg: &Value,
     embedder: Option<&joppa::embeddings::Embedder>,
     session_alias: Option<&str>,
-) -> Option<Value> {
-    let id = msg.get("id")?;
+    (contract_rev, mcp_session, session_key): (Option<&str>, Option<&str>, Option<&str>),
+) -> (Option<Value>, Option<String>) {
+    let Some(id) = msg.get("id") else {
+        return (None, None);
+    };
+    let mut out_session = None;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let result: anyhow::Result<Value> = match method {
         "initialize" => {
@@ -43,42 +47,56 @@ pub async fn handle(
                 "2024-11-05" | "2025-03-26" => requested,
                 _ => "2025-06-18",
             };
-            Ok(
-                json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"joppa","version":env!("CARGO_PKG_VERSION")},"instructions":INSTRUCTIONS}),
-            )
+            match joppa::contract_revision::initialize(pool, session_key, &msg["params"]).await {
+                Err(e) => Err(e),
+                Ok((_, joppa_cap, sid)) => {
+                    out_session = Some(sid);
+                    Ok(
+                        json!({"protocolVersion":version,"capabilities":{"tools":{},"experimental":{"joppa":joppa_cap}},"serverInfo":{"name":"joppa","version":env!("CARGO_PKG_VERSION")},"instructions":INSTRUCTIONS}),
+                    )
+                }
+            }
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools::list()})),
         "tools/call" => {
-            // The alias leaves the arguments and names the agent of each write.
             let mut msg = msg.clone();
-            let args = msg.pointer_mut("/params/arguments");
-            match args.map_or(Ok(None), |a| joppa::actor_alias::take(a, session_alias)) {
+            let mut blank = json!({});
+            let a = msg.pointer_mut("/params/arguments").unwrap_or(&mut blank);
+            let alias = joppa::actor_alias::take(a, session_alias);
+            let rev =
+                joppa::contract_revision::take(pool, a, contract_rev, mcp_session, session_key)
+                    .await;
+            match alias.and_then(|al| rev.map(|r| (al, r))) {
                 Err(e) => Err(e),
-                Ok(alias) => {
-                    let work = call(pool, actor, &msg, embedder);
-                    joppa::actor_alias::scope(alias, work).await
+                Ok((alias, rev)) => {
+                    let name = msg["params"]["name"].as_str().unwrap_or("").to_owned();
+                    let args = msg["params"]["arguments"].clone();
+                    let work =
+                        joppa::contract_revision::scope(rev, call(pool, actor, &msg, embedder));
+                    joppa::actor_alias::scope(alias, work).await.and_then(|v| {
+                        let v = joppa::mcp_lean::lean_for(&name, &args, v, rev);
+                        Ok(json!({"content":[{"type":"text","text":joppa::mcp_lean::text(&v)?}]}))
+                    })
                 }
             }
         }
-        .and_then(|v| {
-            let (name, args) = (&msg["params"]["name"], &msg["params"]["arguments"]);
-            let v = joppa::mcp_lean::lean(name.as_str().unwrap_or(""), args, v);
-            let text = joppa::mcp_lean::text(&v)?;
-            Ok(json!({"content":[{"type":"text","text":text}]}))
-        }),
         _ => {
-            return Some(
-                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"unknown method"}}),
+            return (
+                Some(
+                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"unknown method"}}),
+                ),
+                None,
             );
         }
     };
-    Some(match result {
+    let reply = match result {
         Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
         Err(e) => {
             json!({"jsonrpc":"2.0","id":id,"result":{"isError":true,"content":[{"type":"text","text":format!("{e:#}")} ]}})
         }
-    })
+    };
+    (Some(reply), out_session)
 }
 async fn call(
     pool: &Pool,
@@ -182,7 +200,8 @@ async fn call(
             .map(joppa::read_compact::strip_reply);
     }
     if matches!(name, "joppa_command" | "joppa_batch") {
-        return reply.map(shapes::write);
+        let rev = joppa::contract_revision::current();
+        return reply.map(|r| shapes::write_for(r, rev));
     }
     if name == "joppa_tree" {
         return reply.map(|mut reply| {

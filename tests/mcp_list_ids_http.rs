@@ -52,10 +52,7 @@ async fn a_new_object_gets_8_characters_and_a_public_id_reads_like_its_address()
     let save = json!({"op":"save_object","kind":"requirement","revision":0,"parent":null,
         "data":{"title":"Short","owner":"owner","body":"A short ID"},"reason":"Add"});
     let saved = w.command(&w.bot, save).await?.map_err(anyhow::Error::msg)?;
-    let address = saved["object"]["address"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let address = saved["address"].as_str().unwrap_or_default().to_owned();
     let id = address.strip_prefix("requirement:").unwrap_or_default();
     ensure!(
         id.len() == 8

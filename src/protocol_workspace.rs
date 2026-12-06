@@ -125,6 +125,9 @@ pub(super) async fn with_workspace(
         out["workspace"] = json!(ws);
         return Ok(Some(out));
     }
+    if name == "joppa_help" {
+        return Ok(None);
+    }
     let ids = collect_item_ids(a, &ID_KEYS);
     // A search of every workspace starts from the first of them.
     let all = name == "joppa_search" && a["all_workspaces"] == true;

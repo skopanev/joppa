@@ -12,6 +12,7 @@ WorkingDirectory=/var/lib/joppa
 EnvironmentFile=/etc/joppa/runtime.env
 EnvironmentFile=-/etc/joppa/storage.env
 EnvironmentFile=-/etc/joppa/search.env
+EnvironmentFile=-/etc/joppa/contract.env
 ExecStart=/opt/joppa/bin/joppa serve 6212 127.0.0.1
 Restart=on-failure
 RestartSec=3

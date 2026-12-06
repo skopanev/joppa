@@ -38,11 +38,7 @@ async fn a_batch_default_completes_each_save_that_omits_the_field() -> Result<()
     let batch = json!({"request_id":"defaults-1","defaults":defaults,"operations":operations});
     let reply = w.mcp(&w.bot, "joppa_batch", batch.clone()).await?;
     let reply = reply.map_err(anyhow::Error::msg)?;
-    let address = |i: usize| {
-        reply["results"][i]["object"]["address"]
-            .as_str()
-            .unwrap_or("")
-    };
+    let address = |i: usize| reply["results"][i]["address"].as_str().unwrap_or("");
     let (one, two) = (address(0).to_owned(), address(1).to_owned());
     ensure!(
         saved(&w, &one).await? == ("alex".into(), "Default reason".into()),
@@ -70,7 +66,7 @@ async fn a_batch_default_completes_each_save_that_omits_the_field() -> Result<()
     );
     // An identical retry gives the same receipt.
     let again = w.mcp(&w.bot, "joppa_batch", batch).await?;
-    ensure!(again.map_err(anyhow::Error::msg)?["results"][0]["object"]["address"] == one.as_str());
+    ensure!(again.map_err(anyhow::Error::msg)?["results"][0]["address"] == one.as_str());
     let before = w.position().await?;
     for (id, defaults) in [
         ("defaults-op", json!({"op":"note"})),

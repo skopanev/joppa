@@ -146,24 +146,18 @@ pub(crate) async fn write(
             };
             let saved=if let Some(address)=saved_address {
                 let current=state.objects[&address].current();let revision=current.revision;
-                // A later command of the batch names a saved object as {"$ref":"label/address"}.
                 resolved["address"]=json!(address);resolved["saved_revision"]=json!(revision);
                 let mut saved = json!({"address":address,"revision":revision});
-                // The current revision of the parent, for a child write that pins it.
                 if let Some(parent)=current.parent.as_deref().and_then(|p| state.objects.get(crate::objects::resolve_address(&state,p))) { saved["parent_revision"]=json!(parent.current().revision); }
                 if !mcp && let Command::SaveObject(crate::commands::SaveObjectOp { kind, .. }) = &command
-                    && let Some(question) = crate::objects::schema(&state).types[kind].question.as_ref() {
-                    saved["question"] = json!(question);
-                }
-                if let Some(hint) = crate::ac_tests::draft_hint(&state, &address) {
-                    saved["tests_draft"] = json!(true);
-                    saved["hint"] = json!(hint);
-                }
+                    && let Some(q) = crate::objects::schema(&state).types[kind].question.as_ref() { saved["question"] = json!(q); }
+                if let Some(hint) = crate::ac_tests::draft_hint(&state, &address) { saved["tests_draft"] = json!(true); saved["hint"] = json!(hint); }
                 Some(saved)
             }else{None};
             if let Some(name) = &operation.reference { refs.insert(name.clone(), resolved); }
             let mut result = json!({"position":position,"command":command,"object":saved});
             if mcp {
+                receipts::stamp_v2(&state, &command, &mut result);
                 collect_mcp_item(&state, &command, &mut mcp_items);
             } else {
                 result["system_ids"] = item_ids(&*tx, &workspace, &state, &command).await?;

@@ -5,9 +5,9 @@
 Every object has an address such as `domain:billing`, `ac:payment` or `source:refunds`.
 The type prefix keeps the local IDs of two types apart. Permanent public IDs stay valid.
 
-1. Read the object with `joppa_objects`.
+1. To change an object, read it with `joppa_objects` and `fields` including `revision`.
 2. Send its current `revision` with `save_object`.
-3. Send the revision of the write reply with the next write of that object.
+3. Send the `revision` from the write reply with the next write of that object.
 
 Use `revision: 0` and omit `id` to create an object. The server makes the ID.
 The server checks the revision under the workspace write lock. A stale write fails and names
@@ -124,8 +124,8 @@ only such quiet fields keeps the old `parent_hash`.
 Send `fields: ["parent_hash", "parent_hash_current", "parent_changed"]` on a list or an address
 read. `parent_hash_current` is the hash of the parent now. `contract_hash` is the hash of the
 node itself, the value that its children compare. `parent_changed` is true when the
-node has a stamp and the two differ. A read by address without `fields` shows `parent_hash`
-and shows `parent_changed` only when it is true.
+node has a stamp and the two differ. Under `contract_revision: 1`, a read by address without
+`fields` shows `parent_hash` and shows `parent_changed` only when it is true.
 
 To confirm a child against the new parent, send `data.parent_hash` with the value of
 `parent_hash_current`. The server refuses another value. A save without it changes no stamp,
@@ -216,8 +216,9 @@ refuses a node with a relation that the registry no longer has: `declare relatio
 object, and `parent: "*"` lists all current objects in pages. `kind`, `data`, `related_to`
 and `note_status` filter the list. Lists give no bodies and no history.
 
-`address` gives one current object: `revision`, `parent`, `data`, `comments`, the
-`relations` with titled edges and the incoming `relation_groups`. `relations_of` gives the
+`address` without `fields` gives the minimum object (`data`, `parent`, `relations`, and
+`present: false` when archived). Send `fields` to read `revision`, `status`, `comments`,
+`files`, `references`, `relation_groups` or any other named paths. `relations_of` gives the
 edges of an object in pages of 25, and `in_relation` the nodes of one relation. `revision: N` reads one saved revision. `history: true` gives the revision
 headers. `address` also takes a copied public item ID, such as `joppa-R-DP6KXM62`. See [read contract](read-contract.md) and [read detail](read-detail.md).
 

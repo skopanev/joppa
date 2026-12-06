@@ -41,8 +41,8 @@ pub struct CardNeeds {
 }
 
 impl CardNeeds {
-    /// The MCP card of a read by address without fields.
-    pub const CARD: CardNeeds = CardNeeds {
+    /// Legacy `contract_revision: 1` card of a read by address without fields.
+    pub const CARD_V1: CardNeeds = CardNeeds {
         document: true,
         edges: true,
         notes: false,
@@ -54,6 +54,22 @@ impl CardNeeds {
         result: true,
         inbox: false,
         dependency: true,
+        all_versions: false,
+    };
+
+    /// Minimum-object `contract_revision: 2` card of a read by address without fields.
+    pub const CARD: CardNeeds = CardNeeds {
+        document: true,
+        edges: true,
+        notes: false,
+        counts: false,
+        groups: false,
+        references: false,
+        remote: false,
+        children: false,
+        result: false,
+        inbox: false,
+        dependency: false,
         all_versions: false,
     };
 }

@@ -23,9 +23,14 @@ fn reply() -> Value {
 
 #[test]
 fn a_card_gives_the_counts_and_no_fact_that_comes_on_request() {
-    let card = detail(reply(), "ac:a", None).unwrap();
+    let v2 = detail(reply(), "ac:a", None).unwrap();
     assert_eq!(
-        card,
+        v2,
+        json!({"parent": "requirement:r", "data": {"title": "A"}})
+    );
+    let v1 = detail_for(reply(), "ac:a", None, 1).unwrap();
+    assert_eq!(
+        v1,
         json!({"revision": 2, "parent": "requirement:r", "data": {"title": "A"},
             "status": {"label": "Current document", "tone": "blue"}, "comments_count": 1,
             "files_count": 1,

@@ -129,7 +129,7 @@ async fn a_criterion_save_keeps_its_test_nodes() -> Result<()> {
         .await?,
         "save",
     )?;
-    ensure!(saved["object"].get("tests_draft").is_none(), "{saved}");
+    ensure!(saved.get("tests_draft").is_none(), "{saved}");
     let nodes = json!({"parent": A, "kind": "test"});
     let nodes = ok(w.mcp(&w.alex, "joppa_objects", nodes).await?, "test nodes")?;
     ensure!(

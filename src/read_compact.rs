@@ -7,13 +7,13 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 pub use crate::read_detail::{
-    detail, detail_keys, detail_keys_sized, headers, list_detail, revision,
+    detail, detail_for, detail_keys, detail_keys_sized, headers, list_detail, revision,
 };
 #[path = "read_fields.rs"]
 mod fields;
 pub use fields::{
-    DETAIL_FIELDS, LIST_DETAIL_FIELDS, card_needs, check_fields, head, list_needs, needs_data,
-    object_fields,
+    DETAIL_FIELDS, LIST_DETAIL_FIELDS, card_needs, card_needs_for, check_fields, head, list_needs,
+    needs_data, object_fields,
 };
 #[path = "read_derived.rs"]
 mod derived;
@@ -25,9 +25,11 @@ pub const PAGE: usize = 25;
 /// The page size of a joppa_objects list with `fields`.
 pub const FIELDS_PAGE: usize = 100;
 
-/// Keys whose values are authored or replayed data, or raw link entries that clients hash.
-/// They stay exactly as stored: a relation key without edges keeps `edges: []`.
-const AUTHORED: [&str; 5] = ["document", "data", "command", "remote_links", "relations"];
+/// Keys whose values stay as stored in `contract_revision: 1`.
+const AUTHORED_V1: [&str; 5] = ["document", "data", "command", "remote_links", "relations"];
+
+/// Keys whose values stay as stored in `contract_revision: 2` (`data` strips null and empty keys).
+const AUTHORED_V2: [&str; 3] = ["document", "remote_links", "relations"];
 
 /// The status of an object: the label and the tone of its signal.
 pub(crate) fn status(item: &Value) -> Option<Value> {
@@ -120,23 +122,31 @@ fn empty(value: &Value) -> bool {
     }
 }
 
-/// Remove each key whose value is null, "", [] or {}, and each `item_id`, at any depth,
-/// but never inside the authored keys. false and 0 stay.
-pub fn strip_empty(value: &mut Value) {
+fn strip_with(value: &mut Value, authored: &[&str]) {
     match value {
         Value::Object(map) => {
             for (key, v) in map.iter_mut() {
-                if !AUTHORED.contains(&key.as_str()) {
-                    strip_empty(v);
+                if !authored.contains(&key.as_str()) {
+                    strip_with(v, authored);
                 }
             }
             map.retain(|key, v| {
-                AUTHORED.contains(&key.as_str()) || (key != "item_id" && !empty(v))
+                authored.contains(&key.as_str()) || (key != "item_id" && !empty(v))
             });
         }
-        Value::Array(items) => items.iter_mut().for_each(strip_empty),
+        Value::Array(items) => items.iter_mut().for_each(|v| strip_with(v, authored)),
         _ => {}
     }
+}
+
+/// Remove empty keys outside `AUTHORED_V1` (preserving authored `data` and `command` for v1).
+pub fn strip_empty(value: &mut Value) {
+    strip_with(value, &AUTHORED_V1);
+}
+
+/// Remove empty keys including inside `data` (`contract_revision: 2`).
+pub fn strip_empty_v2(value: &mut Value) {
+    strip_with(value, &AUTHORED_V2);
 }
 
 /// Agents see the title limit of a type as `title_max_length`; the stored name stays.

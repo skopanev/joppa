@@ -9,11 +9,12 @@ async fn save_ac(w: &record_world::World, id: &str) -> Result<()> {
     saved.map(|_| ()).map_err(anyhow::Error::msg)
 }
 
-/// True when no key outside document, data, command or remote_links holds null, "", [] or {}.
+/// True when no key outside document, remote_links or relations holds null, "", [] or {}.
 fn no_empty_keys(value: &Value) -> bool {
     match value {
         Value::Object(map) => map.iter().all(|(k, v)| {
-            ["document", "data", "command", "remote_links"].contains(&k.as_str())
+            ["document", "remote_links", "relations"].contains(&k.as_str())
+                || (k == "data" && v == &json!({}))
                 || (!matches!(v, Value::Null)
                     && v != &json!("")
                     && v != &json!([])
@@ -98,10 +99,15 @@ async fn a_list_page_holds_at_most_25_compact_items() -> Result<()> {
         let same = all.iter().find(|i| i["address"] == item["address"]);
         ensure!(same.is_some_and(|i| i["status"] == item["status"]), "{item} {named}");
     }
-    let detail = read(&w, "joppa_objects", json!({"address":"ac:a"})).await?;
+    let detail = read(
+        &w,
+        "joppa_objects",
+        json!({"address":"ac:a","fields":["status"]}),
+    )
+    .await?;
     let a = all.iter().find(|i| i["address"] == "ac:a");
     ensure!(
-        a.is_some_and(|i| i["status"] == detail["status"]["tone"]),
+        a.is_some_and(|i| i["status"] == detail["status"]),
         "{detail} {named}"
     );
     Ok(())

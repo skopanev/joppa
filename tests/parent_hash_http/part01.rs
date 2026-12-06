@@ -54,12 +54,16 @@ async fn save_move_and_confirmation_stamp_parent_hash_while_quiet_and_empty_save
     )
     .await?;
     let card_c = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"capability:c"})).await?;
+    let hash_c = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"capability:c","fields":fields})).await?;
     ensure!(
-        card_c["revision"] == 3
-            && card_c["parent_hash"] == h_d_b
+        card_c.get("revision").is_none()
+            && card_c.get("parent_hash").is_none()
             && card_c.get("parent_changed").is_none()
-            && card_c["data"].get("parent_hash").is_none(),
-        "confirmed card: {card_c}"
+            && card_c["data"].get("parent_hash").is_none()
+            && hash_c["revision"] == 3
+            && hash_c["parent_hash"] == h_d_b
+            && hash_c["parent_changed"] == false,
+        "confirmed card: {card_c} {hash_c}"
     );
     // Repeating the same confirmation is a no-op.
     let pos_before_repeat = head(&w).await?;
@@ -133,15 +137,17 @@ async fn mcp_and_http_reads_track_source_edits_files_quiet_fields_and_archived_p
         .collect();
     ensure!(keys == ["address", "status", "title"] || keys.iter().all(|k| ["address","title","status"].contains(k)), "plain list: {plain}");
 
-    // Read without fields shows parent_hash and omits parent_changed and parent_hash_current when false.
+    // Read without fields omits parent_hash, parent_changed and parent_hash_current; fields reads them.
     let card = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"test:t"})).await?;
+    let fresh = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"test:t","fields":["parent_hash","parent_changed"]})).await?;
     ensure!(
-        is_sha256_hex(&card["parent_hash"])
+        card.get("parent_hash").is_none()
             && card.get("parent_changed").is_none()
-            && card.get("parent_hash_current").is_none(),
-        "fresh card: {card}"
+            && card.get("parent_hash_current").is_none()
+            && is_sha256_hex(&fresh["parent_hash"]),
+        "fresh card: {card} {fresh}"
     );
-    let h1 = card["parent_hash"].clone();
+    let h1 = fresh["parent_hash"].clone();
 
     // Edit S1 body -> T becomes parent_changed true across MCP and HTTP, while AC S stays false.
     ok(&w, json!({"op":"save_object","kind":"source","id":"s1","revision":1,
@@ -193,8 +199,8 @@ async fn mcp_and_http_reads_track_source_edits_files_quiet_fields_and_archived_p
     // Archive T and then AC S -> archived parent has no current hash, so T shows parent_changed true.
     ok(&w, json!({"op":"archive_object","target":"test:t","revision":3,"reason":"Archive T"})).await?;
     ok(&w, json!({"op":"archive_object","target":"ac:s","revision":2,"reason":"Archive AC S"})).await?;
-    let arch_mcp = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"test:t","fields":f3})).await?;
-    let arch_http = http_get(&w, "address=test:t").await?;
+    let arch_mcp = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"test:t","all_versions":true,"fields":f3})).await?;
+    let arch_http = http_get(&w, "address=test:t&all_versions=true").await?;
     ensure!(
         arch_mcp["parent_hash"] == h3
             && arch_mcp["parent_hash_current"].is_null()

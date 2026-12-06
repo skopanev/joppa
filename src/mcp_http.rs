@@ -84,9 +84,26 @@ async fn endpoint(
     let alias = headers
         .get(joppa::actor_alias::HEADER)
         .and_then(|v| v.to_str().ok());
-    let work = crate::protocol::handle(&app.pool, &actor, &message, app.embedder.as_ref(), alias);
+    let contract_rev = headers
+        .get(joppa::contract_revision::HEADER)
+        .and_then(|v| v.to_str().ok());
+    let mcp_session = headers
+        .get(joppa::contract_revision::SESSION_HEADER)
+        .and_then(|v| v.to_str().ok());
+    let session_key = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(oauth::hash);
+    let work = crate::protocol::handle_with(
+        &app.pool,
+        &actor,
+        &message,
+        app.embedder.as_ref(),
+        alias,
+        (contract_rev, mcp_session, session_key.as_deref()),
+    );
     let start = std::time::Instant::now();
-    let reply = joppa::write_key::scope(key_workspace.clone(), work).await;
+    let (reply, out_session) = joppa::write_key::scope(key_workspace.clone(), work).await;
     let ms = start.elapsed().as_millis();
     if ms >= super::SLOW_REQUEST_MS {
         // The log names the call, never its arguments or a token.
@@ -104,8 +121,16 @@ async fn endpoint(
             "joppa: slow mcp method={method} tool={tool} workspace={workspace} actor={actor} status={status} ms={ms}"
         );
     }
-    match reply {
+    let mut response = match reply {
         Some(r) => Json(r).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
+    };
+    if let Some(sid) = out_session
+        && let Ok(val) = axum::http::HeaderValue::from_str(&sid)
+    {
+        response
+            .headers_mut()
+            .insert(joppa::contract_revision::SESSION_HEADER, val);
     }
+    response
 }

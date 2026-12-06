@@ -33,7 +33,7 @@ async fn fields_name_the_keys_of_an_object_read_by_its_address() -> Result<()> {
         "{both}"
     );
     // A detail key and a bare document field: relations, status.label, body and an empty key.
-    let detail = ok(&w, json!({"address":"requirement:s"})).await?;
+    let detail = ok(&w, json!({"address":"requirement:s","contract_revision":1})).await?;
     let keys = json!([
         "revision",
         "relations",
@@ -68,7 +68,7 @@ async fn fields_name_the_keys_of_an_object_read_by_its_address() -> Result<()> {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for (name, count) in [("joppa_objects", 27), ("joppa_search", 15)] {
+    for (name, count) in [("joppa_objects", 38), ("joppa_search", 22)] {
         let tool = all.iter().find(|t| t["name"] == name);
         let properties = tool.map(|t| &t["inputSchema"]["properties"]);
         let described = properties.and_then(Value::as_object).is_some_and(|p| {
@@ -152,7 +152,7 @@ async fn a_list_reply_above_256_kb_is_refused_and_one_object_comes_in_full() -> 
         .map_err(anyhow::Error::msg)?;
     let body = "x".repeat(262_144);
     save(&w, "big", &body, json!({})).await?;
-    // One object above 256 KB comes in full; a list with it is refused, and fields narrow it.
+    // Single-object, multi-address and list reads all return the complete 262144-char body in compact JSON.
     let (code, one) = w
         .mcp_raw(
             Some(&w.bot),
@@ -162,20 +162,24 @@ async fn a_list_reply_above_256_kb_is_refused_and_one_object_comes_in_full() -> 
         .await?;
     let text = one["result"]["content"][0]["text"].as_str().unwrap_or("");
     let one: Value = serde_json::from_str(text)?;
-    let ceiling =
-        "reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit";
-    let both = read(&w, json!({"address":"requirement:big,requirement:r"})).await?;
-    let list = read(&w, json!({"fields":["data"]})).await?;
-    let narrow = json!({"address":"requirement:big,requirement:r","fields":["title"]});
-    let narrow = ok(&w, narrow).await?;
+    let both = ok(&w, json!({"address":"requirement:big,requirement:r"})).await?;
+    let list = ok(&w, json!({"fields":["body"]})).await?;
+    let narrow = ok(
+        &w,
+        json!({"address":"requirement:big,requirement:r","fields":["title"]}),
+    )
+    .await?;
     ensure!(
         code == 200
             && text.len() > 262_144
+            && !text.contains('\n')
             && one["data"]["body"] == json!(body)
-            && both == Err(ceiling.into())
-            && list == Err(ceiling.into())
+            && both["items"][0]["data"]["body"] == json!(body)
+            && list["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|i| i["body"] == json!(body)))
             && narrow["items"][0]["title"] == "big",
-        "{both:?} {list:?} {narrow}"
+        "{narrow}"
     );
     Ok(())
 }

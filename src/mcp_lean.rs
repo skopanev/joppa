@@ -36,24 +36,18 @@ fn each(value: &mut Value, key: &str, mut f: impl FnMut(&mut Value)) {
     }
 }
 
-/// The largest text of an MCP tool reply with a list of items: 256 KiB.
-pub const REPLY_MAX: usize = 262_144;
-
-/// The text of a tool reply. A reply with an `items` or a `files` list above REPLY_MAX is
-/// refused, so a client never gets a cut list. One object without such a list comes in full:
-/// one field can hold 256 KiB.
+/// The compact JSON text of an MCP tool reply, with no byte ceiling and no indentation.
 pub fn text(reply: &Value) -> anyhow::Result<String> {
-    let text = reply.to_string();
-    let list = reply["items"].is_array() || reply["files"].is_array();
-    anyhow::ensure!(
-        text.len() <= REPLY_MAX || !list,
-        "reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit"
-    );
-    Ok(text)
+    Ok(reply.to_string())
 }
 
-/// The lean reply of `tool` for the request `args`.
-pub fn lean(tool: &str, args: &Value, mut reply: Value) -> Value {
+/// The lean reply of `tool` for the request `args` under the active `contract_revision`.
+pub fn lean(tool: &str, args: &Value, reply: Value) -> Value {
+    lean_for(tool, args, reply, crate::contract_revision::current())
+}
+
+/// The lean reply of `tool` for `args` at `rev`.
+pub fn lean_for(tool: &str, args: &Value, mut reply: Value, rev: u32) -> Value {
     if READS.contains(&tool) {
         drop_keys(&mut reply, &["workspace", "position"]);
         for key in ["address", "relations_of", "ac", "task"] {
@@ -62,12 +56,12 @@ pub fn lean(tool: &str, args: &Value, mut reply: Value) -> Value {
         drop_value(&mut reply, &["target"], &args["target"]);
     }
     match tool {
-        "joppa_search" => search(&mut reply, args),
+        "joppa_search" => search(&mut reply, args, rev),
         "joppa_tree" => tree(&mut reply, args),
         "joppa_command" | "joppa_batch" => {
             match reply.get_mut("results").and_then(Value::as_array_mut) {
-                Some(results) => results.iter_mut().for_each(write),
-                None => write(&mut reply),
+                Some(results) => results.iter_mut().for_each(|r| write(r, rev)),
+                None => write(&mut reply, rev),
             }
             drop_value(&mut reply, &["replayed"], &json!(false));
         }
@@ -107,7 +101,7 @@ pub fn search_fields(args: &Value) -> anyhow::Result<Option<Vec<String>>> {
 /// A search page: no index counters, and each hit names itself by its address. A hit has no
 /// score. With `fields` it gives only its address and the named keys; without them it gives
 /// no status.
-fn search(reply: &mut Value, args: &Value) {
+fn search(reply: &mut Value, args: &Value, rev: u32) {
     drop_keys(reply, &["embedded", "indexed", "mode", "semantic_status"]);
     let fields = search_fields(args).ok().flatten();
     each(reply, "items", |item| {
@@ -124,6 +118,7 @@ fn search(reply: &mut Value, args: &Value) {
                     });
                 }
             }
+            None if rev >= 2 => drop_keys(item, &["status", "revision"]),
             None => drop_keys(item, &["status"]),
         }
     });
@@ -165,13 +160,18 @@ fn tree(reply: &mut Value, args: &Value) {
     }
 }
 
-/// One write result: when `object` names the saved object and its revision, `command` gives
-/// only its op.
-fn write(result: &mut Value) {
-    let saved = &result["object"];
-    if saved["address"].is_string() && saved["revision"].is_number() {
-        result["command"] = json!({"op": result["command"]["op"]});
+/// One write result: `rev == 1` keeps `{command: {op}, object}`; `rev >= 2` stays flat.
+fn write(result: &mut Value, rev: u32) {
+    if rev == 1 {
+        let saved = &result["object"];
+        if saved["address"].is_string() && saved["revision"].is_number() {
+            result["command"] = json!({"op": result["command"]["op"]});
+        }
+        drop_value(result, &["replayed"], &json!(false));
+        return;
     }
+    drop_keys(result, &["command"]);
+    drop_value(result, &["object"], &Value::Null);
     drop_value(result, &["replayed"], &json!(false));
 }
 
@@ -180,16 +180,12 @@ mod reply_ceiling {
     use super::*;
 
     #[test]
-    fn a_list_reply_text_above_256_kib_is_refused() {
-        // {"items":[""]} has 14 bytes around the text.
-        let at = json!({"items": ["x".repeat(REPLY_MAX - 14)]});
-        assert_eq!(text(&at).map(|t| t.len()).ok(), Some(REPLY_MAX));
-        let above = json!({"items": ["x".repeat(REPLY_MAX - 13)]});
-        let error = text(&above).unwrap_err().to_string();
-        assert!(error.starts_with("reply exceeds 256 KB; narrow the request"));
-        // One object has no items and comes in full.
-        let object = json!({"data": {"body": "x".repeat(REPLY_MAX)}});
-        assert!(text(&object).is_ok_and(|t| t.len() > REPLY_MAX));
+    fn large_list_and_object_replies_serialize_in_full_compact_json() {
+        let big = "x".repeat(300_000);
+        for reply in [json!({"items": [&big]}), json!({"data": {"body": &big}})] {
+            let encoded = text(&reply).unwrap();
+            assert!(encoded.len() > 300_000 && !encoded.contains('\n'));
+        }
     }
 
     // ac:flg87alq, ac:read-mcp-echoes
@@ -211,15 +207,5 @@ mod reply_ceiling {
         let kept = json!({"position":5,"status":"processed","actor":"bot","at":"t",
             "nodes":["task:t"],"alias":"p5"});
         assert_eq!(reply, kept);
-    }
-
-    #[test]
-    fn a_files_reply_text_above_256_kib_is_refused() {
-        // {"files":[""]} has 14 bytes around the text.
-        let at = json!({"files": ["x".repeat(REPLY_MAX - 14)]});
-        assert_eq!(text(&at).map(|t| t.len()).ok(), Some(REPLY_MAX));
-        let above = json!({"files": ["x".repeat(REPLY_MAX - 13)]});
-        let error = text(&above).unwrap_err().to_string();
-        assert!(error.starts_with("reply exceeds 256 KB; narrow the request"));
     }
 }

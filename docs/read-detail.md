@@ -5,42 +5,54 @@ This file gives the exact shape of the `joppa_objects` reads by `address`. It ma
 
 ## Detail mode: `joppa_objects` with `address`
 
-Request: `{"workspace": "w", "address": "task:t"}`. Reply (empty keys omitted):
+Under `contract_revision: 2` (default), `{"workspace": "w", "address": "task:t"}` without
+`fields` returns the minimum object only:
 
 ```json
 {
-  "revision": 3,
+  "data": {"body": "...", "owner": "owner", "title": "..."},
   "parent": "ac:a",
-  "data": {"title": "...", "owner": "owner", "body": "...", "note": null, "projects": []},
-  "status": {"label": "Current document", "tone": "blue"},
-  "comments_count": 30,
-  "files_count": 2,
   "relations": {
-    "related": {"edges": [{"to": "ac:b", "title": "..."}]},
-    "depends_on": {"edges": [{"to": "task:u", "title": "...", "revision": 2,
-                              "current_revision": 4}]}},
-  "relation_groups": [{"relation": "related", "kind": "task", "count": 2}]
+    "depends_on": {"edges": [{"revision": 2, "to": "task:u"}]},
+    "related": {"edges": [{"to": "ac:b"}]}
+  }
 }
 ```
 
+- `data` is always present (`{}` when empty). Null and empty values inside `data` are omitted,
+  while `false` and `0` stay.
+- `parent` shows when non-null. `relations` shows when non-empty and carries stored outgoing
+  edges (`to`, `when`, `revision`, `color`) without `title`, `current_revision` or `present`
+  copies. `present: false` shows only on an archived object under `all_versions: true`.
+- `address` shows only when the call used an alias or a public item ID, and on each item of a
+  multi-address read (`2` to `100` addresses).
+- Without `fields`, `contract_revision: 2` omits `revision`, `status`, `comments`,
+  `comments_count`, `files`, `files_count`, `computed`, `process`, `parent_hash`,
+  `parent_changed`, `relation_groups`, `blocked`, `dependents`, `remote_links`, `result`,
+  `references` and `child_counts`. Send `fields` to request any of them.
+- Under `contract_revision: 1`, a read without `fields` returns the legacy card (`revision`,
+  `status`, `computed`, titled `relations`, `relation_groups`, `parent_hash`, `remote_links`,
+  `result`, plus non-zero `comments_count`, `files_count`, `dependents` and `blocked: true`).
+
 - The server reads 1 to 100 addresses in one snapshot. Each fact takes at most one query for
   all addresses, and a read with `fields` loads only the facts that its fields need.
-- `data` holds only what the authors wrote. The values of the computed fields come apart, in
-  `computed`, which shows only when it holds a value. `fields: ["computed"]` or
-  `["computed.<key>"]` gives them on an address read and on a list, `{}` when there is none
-  and on an older revision. A bare name such as `["stage"]`, the data filter and `group_by`
-  read the data, else the computed value. The HTTP `/api` read keeps the computed values in
-  `data`.
+- `data` holds what the authors wrote, with null and empty values omitted (`"data": {}` when
+  empty). `fields: ["computed"]` or `["computed.<key>"]` gives the computed values on an
+  address read and on a list, `{}` when there is none and on an older revision. A bare name
+  such as `["stage"]`, the data filter and `group_by` read the data, else the computed value.
+  The HTTP `/api` read keeps the computed values in `data`.
 - `fields: ["comments_active"]` gives a page of the comments that are not withdrawn, and
   `["comments_latest"]` the newest 5 of them in time order. On a read of one address, `limit`
   (1 to 25) sizes the page of `comments` and `comments_active`.
-- `comments_count` counts the comments without the withdrawn ones, and `files_count` the
-  attached files. Each shows only when it is above 0. `fields: ["comments_count"]` gives 0.
-- The detail gives no `comments`, `files`, `child_counts` or `references`. `fields` gives
-  them on request. The HTTP `/api` read keeps `child_counts`, `references`, the files with
-  their download `url` and `relation_groups` with `direction`.
+- `fields: ["comments_count"]` counts the comments without the withdrawn ones, and
+  `["files_count"]` the attached files, also `0`.
+- The default detail read omits `comments`, `comments_count`, `files`, `files_count`,
+  `child_counts`, `references`, `computed`, `process`, `blocked`, `dependents`,
+  `relation_groups`, `parent_hash`, `parent_changed`, `remote_links` and `result`. `fields`
+  gives them on request. The HTTP `/api` read keeps `child_counts`, `references`, the files
+  with their download `url` and `relation_groups` with `direction`.
 - `revision` is the current revision. Send it with `save_object`.
-- `parent` and `data` are the stored values, byte for byte. A root object has no `parent`.
+- `parent` stays as stored, and `data` omits null and empty values. A root object has no `parent`.
 - There are no `workspace`, `workspace_key`, `address`, `position`, `document`, `kind`,
   `id`, `current_revision`, `revision_count`, `historical` or `metadata_scope` keys. The
   actor, time and reason of a revision come with `history: true` or `revision: N`.
@@ -114,10 +126,10 @@ duplicate address gives the object again, and an alias or a public item ID gives
 - An empty address is refused: `empty address in the address list`.
 - `history`, `revision` and `comments_cursor` need one address. With more addresses they are
   refused: `history, revision and comments_cursor read one address`.
-- With 2 or more addresses, each unknown address goes into `missing`, a list in the order of
-  the request, and the found objects stay in `items`. `missing` shows only when it is not
-  empty. One unknown address alone is refused: `unknown object: <address>`.
-- A reply of 2 or more objects above 256 KB is refused. A read of one object comes in full.
+- With `2` to `100` addresses, unknown addresses go into `missing` and archived addresses
+  (without `all_versions: true`) go into `archived`. One unknown address alone is refused:
+  `unknown object: <address>`. Every multi-address and single-address read returns in full with
+  no byte ceiling.
 
 ## Named fields of an object read by its address
 
@@ -136,11 +148,11 @@ addresses, or when the request named an alias. Name `revision` to get the revisi
 - A list field has the value of the list item: `status` is the tone, `status.label` gives
   the label, and `body` is the full text, the same as `data.body`.
   `docs/read-contract.md` names the list fields.
-- A detail key gives its value in the detail read: `relations`, `comments`,
-  `comments_count`, `files`, `files_count`, `references`, `relation_groups`, `remote_links`,
-  `remote_review_required`,
-  `remote_links_revision`, `child_workspace`, `annotations` and
-  `result`. A key that the detail omits gives `null`.
+- A detail key gives its value in the detail read: `relations`, `comments`, `comments_active`,
+  `comments_latest`, `comments_count`, `files`, `files_count`, `references`, `relation_groups`,
+  `remote_links`, `remote_review_required`, `remote_links_revision`, `child_workspace`,
+  `annotations`, `result`, `current_revision` and `historical`. A key that the detail omits
+  gives `null`.
 - Any other first part names a document field: `note` gives `data.note`. The rules of
   `docs/read-contract.md` refuse an unknown path and the old text fields `description` and
   `contract`.

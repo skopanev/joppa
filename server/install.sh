@@ -161,6 +161,7 @@ GRANT UPDATE(role) ON joppa.email_grants TO joppa_app;
 GRANT UPDATE, DELETE ON joppa.workspace_read_keys, joppa.workspace_write_keys TO joppa_app;
 GRANT UPDATE, DELETE ON joppa.search_pending TO joppa_app;
 GRANT UPDATE, DELETE ON joppa.field_changes TO joppa_app;
+GRANT UPDATE, DELETE ON joppa.mcp_session_contracts TO joppa_app;
 GRANT UPDATE(document) ON joppa.object_revisions TO joppa_app;
 GRANT EXECUTE ON FUNCTION joppa.purge_workspace(text) TO joppa_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA joppa TO joppa_app;

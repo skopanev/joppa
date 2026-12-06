@@ -11,7 +11,7 @@ Reads:
 - Read joppa_help with op for the fields of one operation, with section process for the work rules and with section writing for the text rules.
 
 Writes:
-- Read an object before you change it. Send its current revision. On an update, send only the data fields that change: data merges by key, and null removes a field. Omit parent and relations to keep them. A sent relation key replaces its edges, and null removes it. Send clean: true to replace data whole.
+- To change an object, read it with fields including revision. Send its current revision. On an update, send only the data fields that change: data merges by key, and null removes a field. Omit parent and relations to keep them. A sent relation key replaces its edges, and null removes it. Send clean: true to replace data whole.
 - Create with save_object and revision 0. Omit id so the server generates it. Keep the id when you edit.
 - The write reply gives the new revision. Send it with the next write of that object.
 - Link objects with the relations map of save_object, not with text. Add findings as comments with op note.

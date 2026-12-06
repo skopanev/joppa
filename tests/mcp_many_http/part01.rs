@@ -34,10 +34,10 @@ async fn one_read_gives_up_to_25_objects_with_their_addresses() -> Result<()> {
     let r = ok(&w, json!({"address":"requirement:r"})).await?;
     let s = ok(&w, json!({"address":"requirement:s"})).await?;
     let a = ok(&w, json!({"address":"ac:a"})).await?;
-    // The card counts the comments and the files, and lists neither.
+    // Default card omits comment and file lists and counts.
     ensure!(
-        a["comments_count"] == 2
-            && a["files_count"] == 1
+        a.get("comments_count").is_none()
+            && a.get("files_count").is_none()
             && a.get("comments").is_none()
             && a.get("files").is_none(),
         "{a}"

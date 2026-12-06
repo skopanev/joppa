@@ -233,12 +233,12 @@ async fn mcp_reads_separate_authored_data_and_computed_while_http_merges() -> Re
 
     let card_a = ok(&w, "joppa_objects", json!({"address": "ac:a"})).await?;
     ensure!(
-        card_a["data"]["stage"] == "to_prepare" && card_a["computed"] == json!({"stage": "done"}),
+        card_a["data"]["stage"] == "to_prepare" && card_a.get("computed").is_none(),
         "{card_a}"
     );
     let card_b = ok(&w, "joppa_objects", json!({"address": "ac:b"})).await?;
     ensure!(
-        card_b["data"].get("stage").is_none() && card_b["computed"] == json!({"stage": "to_prepare"}),
+        card_b["data"].get("stage").is_none() && card_b.get("computed").is_none(),
         "{card_b}"
     );
 

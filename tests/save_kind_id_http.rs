@@ -36,12 +36,12 @@ async fn the_id_of_save_object_takes_the_kind_id_form() -> Result<()> {
     )
     .await?;
     ensure!(
-        first["object"]["address"] == "ac:x" && first["object"]["revision"] == 2,
+        first["address"] == "ac:x" && first["revision"] == 2,
         "{first}"
     );
     let fresh = json!({"title":"Fresh","owner":"owner"});
     let created = ok(&w, save_of("ac", "ac:fresh", 0, fresh)).await?;
-    ensure!(created["object"]["address"] == "ac:fresh", "{created}");
+    ensure!(created["address"] == "ac:fresh", "{created}");
     let read = w.object("ac:x").await?;
     ensure!(
         read["revision"] == 2 && read["data"]["title"] == "X by address",
@@ -74,7 +74,7 @@ async fn the_id_of_save_object_takes_the_kind_id_form() -> Result<()> {
     // A public item ID still names the object.
     let by_item = ok(&w, save_of("ac", &x, 2, json!({"title":"X by item ID"}))).await?;
     ensure!(
-        by_item["object"]["address"] == "ac:x" && by_item["object"]["revision"] == 3,
+        by_item["address"] == "ac:x" && by_item["revision"] == 3,
         "{by_item}"
     );
     let read = w.object("ac:x").await?;

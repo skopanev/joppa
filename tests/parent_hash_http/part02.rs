@@ -14,9 +14,14 @@ async fn save_object_refuses_wrong_parent_hash_computed_fields_and_write_key_sta
         "data":{"title":"E","owner":"owner","body":"root"},"reason":"Create E"})).await?;
     ok(&w, json!({"op":"save_object","kind":"capability","id":"c","revision":0,"parent":"domain:d",
         "data":{"title":"C","owner":"owner","body":"cap"},"reason":"Create C"})).await?;
-    let old_stamp = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"capability:c"}))
-        .await?["parent_hash"]
-        .clone();
+    let old_stamp = mcp_ok(
+        &w,
+        &w.bot,
+        "joppa_objects",
+        json!({"address":"capability:c","fields":["parent_hash"]}),
+    )
+    .await?["parent_hash"]
+    .clone();
     ok(&w, json!({"op":"save_object","kind":"domain","id":"d","revision":1,
         "data":{"body":"v2"},"reason":"Edit D"})).await?;
     let cur_stamp = mcp_ok(
@@ -188,11 +193,16 @@ async fn catch_up_parent_hashes_fills_missing_columns_without_journal_replay_and
         "data":{"title":"D","owner":"owner","body":"v1"},"reason":"Create D"})).await?;
     ok(&w, json!({"op":"save_object","kind":"capability","id":"c","revision":0,"parent":"domain:d",
         "data":{"title":"C","owner":"owner","body":"c"},"reason":"Create C"})).await?;
-    let expected = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"capability:c"}))
-        .await?["parent_hash"]
-        .as_str()
-        .context("stamp")?
-        .to_owned();
+    let expected = mcp_ok(
+        &w,
+        &w.bot,
+        "joppa_objects",
+        json!({"address":"capability:c","fields":["parent_hash"]}),
+    )
+    .await?["parent_hash"]
+    .as_str()
+    .context("stamp")?
+    .to_owned();
 
     let conn = w.pool.get().await?;
     conn.execute("UPDATE joppa.objects SET parent_hash_current=NULL WHERE workspace=$1", &[&w.ws]).await?;

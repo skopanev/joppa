@@ -60,7 +60,7 @@ async fn a_batch_save_of_a_requirement_accepts_the_revisions_that_its_criterion_
     let live_reply = batch(&live, &live_cmds)
         .await?
         .map_err(anyhow::Error::msg)?;
-    let live_saved = &live_reply["results"][2]["object"];
+    let live_saved = &live_reply["results"][2];
     ensure!(
         live_saved["address"] == R && live_saved["revision"] == 6,
         "{live_reply}"

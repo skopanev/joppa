@@ -69,7 +69,7 @@ async fn an_update_without_data_keeps_the_stored_data() -> Result<()> {
     );
     // The first save removes the edges and keeps the data.
     let first = ok(&w, update(2, json!({"relations":{"related":null}}))).await?;
-    ensure!(first["object"]["revision"] == 3, "{first}");
+    ensure!(first["revision"] == 3, "{first}");
     let read = kept(&w, 3, "requirement:r", &data).await?;
     let left = relations(&read);
     ensure!(
@@ -81,7 +81,7 @@ async fn an_update_without_data_keeps_the_stored_data() -> Result<()> {
     );
     // The second save moves ac:b and keeps the data.
     let second = ok(&w, update(3, json!({"parent":"requirement:q"}))).await?;
-    ensure!(second["object"]["revision"] == 4, "{second}");
+    ensure!(second["revision"] == 4, "{second}");
     kept(&w, 4, "requirement:q", &data).await?;
     // clean: false without data changes nothing.
     ok(&w, update(4, json!({"clean":false}))).await?;

@@ -2,6 +2,24 @@
 //! claim migration and the operations that lock the workspaces of remote links.
 use super::*;
 
+/// Record canonical v2 address and revision metadata on an MCP write result.
+pub(super) fn stamp_v2(state: &Workspace, command: &Command, result: &mut Value) {
+    match command {
+        Command::ArchiveObject { target, .. } | Command::RestoreObject { target, .. } => {
+            let a = crate::objects::resolve_address(state, target).to_owned();
+            result["v2_object"] =
+                json!({"address": a, "revision": state.objects[&a].current().revision});
+        }
+        Command::Note { target, .. }
+        | Command::WithdrawNote { target, .. }
+        | Command::Detach { target, .. }
+        | Command::SetRemoteLinks { target, .. } => {
+            result["v2_address"] = json!(crate::objects::resolve_address(state, target));
+        }
+        _ => {}
+    }
+}
+
 /// The stored reply of an earlier identical request, or None for a new request.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn replayed(

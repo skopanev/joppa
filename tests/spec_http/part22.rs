@@ -232,13 +232,14 @@ async fn configured_type_question_is_available_to_an_agent_over_mcp() -> Result<
                 )
                 .await?
             };
-            ensure!(saved["object"]["revision"] == revision + 1, "{saved}");
-            // Only the HTTP save (revision 0) gives the question: an MCP receipt echoes none.
-            if kind == "observation" && revision == 0 {
-                ensure!(saved["object"]["question"] == question, "{saved}");
+            let got = if revision == 0 {
+                &saved["object"]
             } else {
-                ensure!(saved["object"].get("question").is_none(), "{saved}");
-            }
+                &saved
+            };
+            ensure!(got["revision"] == revision + 1, "{saved}");
+            let want_q = (kind == "observation" && revision == 0).then_some(question);
+            ensure!(got["question"].as_str() == want_q, "{saved}");
         }
     }
     let conn = w.pool.get().await?;

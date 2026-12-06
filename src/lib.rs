@@ -9,6 +9,7 @@ pub mod commands;
 pub mod computed_fields;
 pub mod consumer_drops;
 pub mod consumer_migration;
+pub mod contract_revision;
 pub mod data_request;
 pub mod data_walk;
 pub mod decision_migration;

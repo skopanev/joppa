@@ -37,10 +37,10 @@ async fn save(w: &record_world::World, id: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-/// The statements that count the rows of the search index.
+/// The statement that counts the rows of the search index.
 const COUNTERS: [&str; 2] = [
     "count(*) from joppa.search_documents",
-    "count(*) from joppa.search_revisions",
+    "from joppa.search_revisions",
 ];
 
 // ac:5za7xuyp
@@ -57,15 +57,13 @@ async fn an_mcp_search_runs_no_statement_of_the_index_counters() -> Result<()> {
         Ok(())
     };
     let found = measure(&w.pool, tool).await?;
-    for counter in COUNTERS {
-        ensure!(found.naming(&[counter]) == 0, "MCP: {found}");
-    }
+    ensure!(found.naming(&COUNTERS) == 0, "MCP: {found}");
     let http = async || {
         get(&w, "/search?q=zebra").await?;
         Ok(())
     };
     let found = measure(&w.pool, http).await?;
-    ensure!(found.naming(&[COUNTERS[0]]) == 1, "HTTP: {found}");
+    ensure!(found.naming(&COUNTERS) == 1, "HTTP: {found}");
     // The server cuts the MCP excerpt to 200 characters. HTTP keeps 600 characters.
     let hit = mcp(&w, "joppa_search", json!({"query":"zebra"})).await?;
     let excerpt = hit["items"][0]["excerpt"].as_str().unwrap_or_default();

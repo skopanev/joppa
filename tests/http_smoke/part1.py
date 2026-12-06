@@ -91,8 +91,8 @@ save('capability','observe','domain:operations',{'title':'Observe service health
 save('requirement','key','capability:restrict',{'title':'Ключ до запуска',
     'body':'</script><script>window.attacked=true</script>','owner':'owner'},'Проверка полного цикла')
 save('ac','key-rights','requirement:key',criterion('До запуска у ключа только read и verify',True))
-# The criterion save gives requirement:key its second revision.
-key_revision = 2
+# A criterion save does not bump requirement:key past migration 079.
+key_revision = 1
 status, body = command({'op': 'note', 'target':'requirement:key', 'id':'injected', 'text':'Injected', 'actor': 'owner'}, token=agent_token)
 assert status == 422 and 'actor comes from the identity' in str(body), 'actor injection must be refused'
 assert request('/api/workspaces/missing')[0] == 404
@@ -158,12 +158,12 @@ empty = mcp('joppa_command', {'workspace':ws,'request_id':'empty-group',
         'data':{'title':'Unused group','owner':'owner'}, 'reason':'Create an empty group'}})
 archive = {'op':'archive_object','target':'domain:unused','revision':1,'reason':'Archive an empty group'}
 mcp('joppa_command', {'workspace':ws,'request_id':'archive-group','command':archive}, owner_token)
-assert mcp('joppa_objects', {'workspace':ws,'address':'domain:unused'})['present'] is False
+assert mcp('joppa_objects', {'workspace':ws,'address':'domain:unused','all_versions':True})['present'] is False
 assert all(item['address']!='domain:unused' for item in mcp('joppa_objects', {'workspace':ws,'kind':'domain','parent':'*'})['items'])
 mcp('joppa_command', {'workspace':ws,'request_id':'restore-group',
     'command':{'op':'restore_object','target':'domain:unused','revision':2,'reason':'Restore the group'}}, owner_token)
 current_group = mcp('joppa_objects', {'workspace':ws,'address':'domain:unused'})
-assert 'present' not in current_group and current_group['revision']==3
+assert 'present' not in current_group and 'revision' not in current_group
 assert 'item_id' not in current_group
 assert 'system_ids' not in empty and request('/api/workspaces/'+ws+'/objects?address=domain:unused')[1]['item_id']
 assert mcp('joppa_objects', {'workspace':ws,'address':'domain:unused','revision':2})['present'] is False

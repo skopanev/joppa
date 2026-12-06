@@ -60,9 +60,11 @@ async fn an_mcp_hit_gives_200_characters_no_score_and_the_named_fields() -> Resu
     let items = page["items"].as_array().cloned().unwrap_or_default();
     ensure!(items.len() >= 2, "{page}");
     for item in &items {
-        let named = ["address", "title", "revision", "excerpt"];
+        let named = ["address", "title", "excerpt"];
         ensure!(
-            named.iter().all(|k| item.get(*k).is_some()) && item.get("score").is_none(),
+            named.iter().all(|k| item.get(*k).is_some())
+                && item.get("revision").is_none()
+                && item.get("score").is_none(),
             "{item}"
         );
     }

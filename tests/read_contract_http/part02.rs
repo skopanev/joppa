@@ -11,18 +11,12 @@ async fn a_detail_read_keeps_the_document_and_gives_a_comment_count() -> Result<
     comments(&w, "requirement:d", 30, true).await?;
     let detail = read(&w, "joppa_objects", json!({"address":"requirement:d"})).await?;
     ensure!(
-        detail["data"]
-            == json!({"title":"D2","owner":"owner","body":"Rule","note":null,"projects":[]}),
+        detail["data"] == json!({"title":"D2","owner":"owner","body":"Rule"}),
         "the document changed: {}",
         detail["data"]
     );
     ensure!(
-        detail["data"]["note"].is_null() && detail["data"]["projects"] == json!([]),
-        "{detail}"
-    );
-    // The card counts the comments without the withdrawn one, and gives no comment page.
-    ensure!(
-        detail["comments_count"] == 30 && detail.get("comments").is_none(),
+        detail.get("comments_count").is_none() && detail.get("comments").is_none(),
         "{detail}"
     );
     // The detail repeats no key of the document or the request, and gives no revision header.
@@ -49,7 +43,7 @@ async fn a_detail_read_keeps_the_document_and_gives_a_comment_count() -> Result<
     ] {
         ensure!(detail.get(key).is_none(), "{key}: {detail}");
     }
-    ensure!(detail["revision"] == 2, "{detail}");
+    ensure!(detail.get("revision").is_none(), "{detail}");
     let history = read(
         &w,
         "joppa_objects",
@@ -111,12 +105,18 @@ async fn empty_keys_and_item_ids_go_and_tests_read_by_kind() -> Result<()> {
         ensure!(compact.get(key).is_none(), "{key}: {compact}");
     }
     ensure!(
-        compact["annotations"].get("attachments").is_none() && compact["status"].is_object(),
+        compact.get("annotations").is_none()
+            && compact.get("process").is_none()
+            && compact.get("status").is_none(),
         "{compact}"
     );
-    // No copy of the address or the parent in process, and no remote link list without
-    // remote links. Its revision 0 goes too: set_remote_links takes a missing one as 0.
-    let process = &compact["process"];
+    let p_reply = read(
+        &w,
+        "joppa_objects",
+        json!({"address":"ac:a","fields":["process"]}),
+    )
+    .await?;
+    let process = &p_reply["process"];
     ensure!(
         process.get("annotation_address").is_none()
             && process.get("criterion").is_none()

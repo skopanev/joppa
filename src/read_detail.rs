@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 
 #[path = "read_links.rs"]
 mod links;
-use links::{detail_relations, drop_copies, drop_empty_remote, drop_same, flatten};
+use links::{detail_relations, drop_copies, drop_empty_remote, drop_same, flatten, minimum_object};
 pub use links::{headers, revision};
 
-/// The keys that a detail read gives only on request with `fields`.
-const ON_REQUEST: [&str; 6] = [
+/// Keys omitted from the `contract_revision: 1` card unless requested via `fields`.
+const ON_REQUEST_V1: [&str; 6] = [
     "comments",
     "comments_active",
     "comments_latest",
@@ -148,23 +148,42 @@ pub fn detail_keys_sized(
     }
     drop_empty_remote(&mut reply);
     strip_empty(&mut reply);
+    if reply.get("data").is_none() {
+        reply["data"] = json!({});
+    }
     Ok(reply)
 }
 
-/// A detail reply (the MCP card): the detail keys without the comments, the files, the
-/// references and the child counts. A count shows only when it is above 0.
+/// Default detail read under the active `contract_revision`.
 pub fn detail(reply: Value, asked: &str, comments_cursor: Option<&str>) -> Result<Value> {
-    let mut reply = detail_keys(reply, asked, comments_cursor)?;
-    if let Some(map) = reply.as_object_mut() {
-        map.retain(|key, _| !ON_REQUEST.contains(&key.as_str()));
-        // The stamp shows when it exists, and parent_changed only when true (parent_hash.rs).
-        map.remove("parent_hash_current");
-        map.remove("contract_hash");
+    detail_for(
+        reply,
+        asked,
+        comments_cursor,
+        crate::contract_revision::current(),
+    )
+}
+
+/// Default detail read at `rev`: `1` serves the legacy card, `2` serves the minimum object.
+pub fn detail_for(
+    reply: Value,
+    asked: &str,
+    comments_cursor: Option<&str>,
+    rev: u32,
+) -> Result<Value> {
+    if rev == 1 {
+        let mut out = detail_keys(reply, asked, comments_cursor)?;
+        if let Some(map) = out.as_object_mut() {
+            map.retain(|key, _| !ON_REQUEST_V1.contains(&key.as_str()));
+            map.remove("parent_hash_current");
+            map.remove("contract_hash");
+        }
+        drop_same(&mut out, &["parent_changed", "blocked"], &json!(false));
+        drop_same(&mut out, &["dependents"], &json!(0));
+        drop_same(&mut out, &["comments_count", "files_count"], &json!(0));
+        return Ok(out);
     }
-    drop_same(&mut reply, &["parent_changed", "blocked"], &json!(false));
-    drop_same(&mut reply, &["dependents"], &json!(0));
-    drop_same(&mut reply, &["comments_count", "files_count"], &json!(0));
-    Ok(reply)
+    Ok(minimum_object(reply, asked))
 }
 
 /// The detail keys of one list item when `fields` names `LIST_DETAIL_FIELDS`.

@@ -228,11 +228,11 @@ impl World {
         ensure!(position.is_u64(), "{page}");
         Ok(position)
     }
-    /// The current document of an object through joppa_objects.
-    pub async fn object(&self, address: &str) -> Result<Value> {
-        self.mcp(&self.bot, "joppa_objects", json!({"address":address}))
+    pub async fn object(&self, a: &str) -> Result<Value> {
+        let q = json!({"address":a,"contract_revision":1});
+        self.mcp(&self.bot, "joppa_objects", q)
             .await?
-            .map_err(|e| anyhow::anyhow!("joppa_objects: {e}"))
+            .map_err(anyhow::Error::msg)
     }
     /// The database clock that supplies journal timestamps.
     pub async fn clock(&self) -> Result<String> {
