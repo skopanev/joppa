@@ -118,16 +118,14 @@ async fn history_pages_default_to_25_and_cap_at_100() -> Result<()> {
         p25["items"].as_array().map(Vec::len) == Some(25) && p25["next_cursor"].is_string(),
         "{p25}"
     );
-    let (_, rpc100) = w
-        .mcp_raw(Some(&w.bot), "joppa_history", json!({"workspace": w.ws, "limit": 100}))
-        .await?;
-    ensure!(rpc100.to_string().len() <= 8192, "{rpc100}");
-    let n100 = p100["items"].as_array().map_or(0, Vec::len);
     ensure!(
-        (26..=100).contains(&n100) && p100["next_cursor"].is_string(),
+        p100["items"].as_array().map(Vec::len) == Some(100) && p100["next_cursor"].is_string(),
         "{p100}"
     );
-    ensure!(p500 == p100, "{p500}");
+    ensure!(
+        p500["items"].as_array().map(Vec::len) == Some(100) && p500["next_cursor"].is_string(),
+        "{p500}"
+    );
     Ok(())
 }
 

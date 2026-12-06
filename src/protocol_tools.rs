@@ -28,25 +28,25 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_tree",
-            "Read workspace schema: types, fields, filters, relations and test_results.",
-            json!({"workspace":w(),"revision":{"type":"integer","minimum":0,"description":"one schema revision"},"kind":schemas::one_or_list("type name or list"),"section":{"type":"string","enum":["types","relations","filters","priorities","test_results"],"description":"one schema section"},"cursor":text(CURSOR)}),
+            "Read the workspace schema: types, rules, typed fields, filters, relations and test_results. set_tree_schema changes it.",
+            json!({"workspace":w(),"revision":{"type":"integer","minimum":0,"description":"one schema revision"}}),
             json!([]),
         ),
         tool(
             "joppa_objects",
-            "Read objects: a list page without address, or 1 to 100 objects by address.",
+            "Read objects. Without address: a page of items {address, title, status, assignee}. With address: one object with its data, status and relations, or {items} for 2 to 100.",
             schemas::objects(),
             json!([]),
         ),
         tool(
             "joppa_record_results",
-            "Record test results by test:<id>, item ID or title. Full run needs unbound: [].",
-            json!({"workspace":w(),"commit":text("lowercase git sha"),"results":{"type":"array","minItems":1,"description":"[{test, status, ...fields}]","items":{"type":"object","properties":{"test":text("test:<id>, a public item ID or a title"),"status":text("a test_results status of joppa_tree")},"required":["test","status"]}},"dry_run":{"type":"boolean","description":"check and bind, save nothing"},"cursor":text(CURSOR)}),
+            "Record test results of one commit by test:<id>, item ID or title. Replies with unbound (must be [] on a full run before merge).",
+            json!({"workspace":w(),"commit":text("lowercase git sha"),"results":{"type":"array","minItems":1,"description":"[{test, status, ...fields}]","items":{"type":"object","properties":{"test":text("test:<id>, a public item ID or a title"),"status":text("a test_results status of joppa_tree")},"required":["test","status"]}},"dry_run":{"type":"boolean","description":"check and bind, save nothing"}}),
             json!(["results"]),
         ),
         tool(
             "joppa_history",
-            "Read workspace History entries, open until marked processed.",
+            "Read the History of a workspace: one entry for each change, open until a member marks it processed.",
             json!({"workspace":w(),"limit":{"type":"integer","minimum":1,"maximum":100,"description":"default 25"},"cursor":text(CURSOR),"order":{"type":"string","enum":["oldest","newest"],"description":"default oldest"},"after":{"type":"integer","minimum":0,"description":"after this position"},"open":{"type":"boolean","description":"only open entries"},"by_alias":text("agent alias"),"op":text("operation"),"kind":text("object type"),"target":text("object address"),"under":text("subtree address")}),
             json!([]),
         ),
@@ -74,8 +74,8 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_help",
-            "Read operation shapes and rules, or table of contents.",
-            json!({"workspace":text("workspace key or alias, for examples"),"section":{"type":"string","enum":["operations","writing","objects","search","process","examples"],"description":"one section"},"op":text("one operation"),"kind":text("one type"),"cursor":text(CURSOR)}),
+            "Read the operation shapes and the rules. Without arguments: the table of contents.",
+            json!({"workspace":text("workspace key or alias, for examples"),"section":{"type":"string","enum":["operations","writing","objects","search","process","examples"],"description":"one section"},"op":text("one operation"),"kind":text("one type")}),
             json!([]),
         ),
     ];

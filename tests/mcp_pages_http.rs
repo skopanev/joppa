@@ -126,7 +126,7 @@ async fn every_mcp_list_gives_items_total_and_next_cursor() -> Result<()> {
     let history = read(&w, "joppa_history", json!({"limit":100})).await?;
     let open = read(&w, "joppa_history", json!({"open":true})).await?;
     ensure!(
-        (25..=100).contains(&count(&history))
+        count(&history) == 25
             && history["total"].as_u64() > Some(25)
             && history["next_cursor"].is_string(),
         "{history}"
@@ -147,12 +147,7 @@ async fn every_mcp_list_gives_items_total_and_next_cursor() -> Result<()> {
         } else {
             json!({ "cursor": cursor })
         };
-        let (_, rpc) = w.mcp_raw(Some(&w.bot), "joppa_list", args).await?;
-        let listed: Value = serde_json::from_str(
-            rpc["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap_or_default(),
-        )?;
+        let listed = read(&w, "joppa_list", args).await?;
         seen += count(&listed);
         ensure!(
             (1..=25).contains(&count(&listed)) && listed["total"].as_u64() >= Some(seen as u64),

@@ -1,21 +1,16 @@
-//! The joppa_objects reads by address (requirement:read-contract and requirement:pzmhl4nq):
-//! one object, or 2 to 100 objects paged within 8192 wire bytes via `cursor`.
-use anyhow::{Context, ensure};
+//! The joppa_objects reads by address (requirement:read-contract): one object, or 2 to 100
+//! objects as items that name their addresses, with the unknown addresses in `missing`. A current read runs in one snapshot and loads
+//! only the facts that its fields need (store::read_cards). A revision and the history read
+//! one address with the full object read.
+use anyhow::ensure;
 use deadpool_postgres::Pool;
 use joppa::{read_compact as rc, store};
 use serde_json::{Value, json};
 
-#[path = "protocol_reads_pack.rs"]
-mod pack;
-#[path = "protocol_reads_single.rs"]
-mod single;
-
-pub(super) fn trim_list_item(item: Value) -> Value {
-    pack::trim_nested(item, 0)
-}
-
+/// The most addresses of one read.
 const MANY: usize = 100;
 
+/// The addresses of a read: one address, or up to MANY addresses separated by commas.
 pub(super) fn addresses(value: &Value) -> anyhow::Result<Option<Vec<&str>>> {
     let Some(text) = value.as_str() else {
         return Ok(None);
@@ -29,6 +24,9 @@ pub(super) fn addresses(value: &Value) -> anyhow::Result<Option<Vec<&str>>> {
     Ok(Some(list))
 }
 
+/// The read of `addresses`: the object itself for one address, else `{items}` in the order
+/// of the request, each item with its address, and `missing` with each unknown address. One
+/// unknown address alone is refused with "unknown object: <address>".
 pub(super) async fn read<'a>(
     pool: &Pool,
     workspace: &str,
@@ -40,17 +38,14 @@ pub(super) async fn read<'a>(
 ) -> anyhow::Result<Value> {
     let (history, revision) = (a["history"] == true, a["revision"].as_u64());
     let many = addresses.len() > 1;
-    let comments_cursor = a["comments_cursor"].as_str();
-    let page_cursor = match &a["cursor"] {
-        Value::Null => None,
-        v => Some(v.as_str().context("cursor must be a string")?),
-    };
+    let cursor = a["comments_cursor"].as_str();
+    // `limit` sizes the comment page of a read of one address.
     let size = match many {
         true => rc::PAGE,
         false => crate::protocol::pages::limit(a, rc::PAGE)?,
     };
     ensure!(
-        !many || !(history || revision.is_some() || comments_cursor.is_some()),
+        !many || !(history || revision.is_some() || cursor.is_some()),
         "history, revision and comments_cursor read one address"
     );
     ensure!(
@@ -62,47 +57,30 @@ pub(super) async fn read<'a>(
         let reply = store::read_objects(pool, workspace, actor, &scope(Some(asked))).await?;
         return match fields {
             Some(fields) => {
-                let item = named(
-                    pool,
-                    workspace,
-                    actor,
-                    reply,
-                    asked,
-                    fields,
-                    (comments_cursor, size),
-                )
-                .await?;
-                single::fields_or_revision(item, page_cursor, comments_cursor)
+                named(pool, workspace, actor, reply, asked, fields, (cursor, size)).await
             }
-            None if history => history_page(reply, asked, page_cursor),
-            None => single::fields_or_revision(rc::revision(reply, asked), page_cursor, None),
+            None if history => history_page(reply, asked, a["cursor"].as_str()),
+            None => Ok(rc::revision(reply, asked)),
         };
     }
     let list = scope(None);
     ensure!(
         list.filter == joppa::node_filter::NodeFilter::default()
+            && list.cursor.is_none()
             && list.note_status.is_none()
             && list.related_to.is_none(),
         "address cannot be combined with list filters"
     );
-    let start = match (many, page_cursor) {
-        (true, Some(c)) => c
-            .parse::<usize>()
-            .ok()
-            .filter(|&n| n >= 1 && n < addresses.len())
-            .context("invalid address cursor, start again without cursor")?,
-        _ => 0,
-    };
-    let slice = &addresses[start..];
+    // A comment page without fields gives only the comments.
     let comments = ["comments".to_owned()];
-    let fields = fields.or(comments_cursor.map(|_| &comments[..]));
+    let fields = fields.or(cursor.map(|_| &comments[..]));
     if let Some(fields) = fields {
         super::check(fields, true, &[])?;
     }
     let mut needs = rc::card_needs(fields);
     needs.all_versions = list.all_versions;
     let (found, archived, missing) =
-        store::read_cards(pool, workspace, actor, slice, needs).await?;
+        store::read_cards(pool, workspace, actor, addresses, needs).await?;
     if !many && let Some(key) = missing.first() {
         let tree = store::tree_schema(pool, workspace, actor, None).await?;
         let types = tree["schema"]["types"].as_object().into_iter().flatten();
@@ -112,32 +90,45 @@ pub(super) async fn read<'a>(
     if !many && let Some(key) = archived.first() {
         anyhow::bail!("archived object {key}: send all_versions true to read it");
     }
-    if !many {
-        let (asked, reply) = found.into_iter().next().context("missing object")?;
+    let mut items = Vec::with_capacity(found.len());
+    for (asked, reply) in found {
         let asked = asked.as_str();
-        return match fields {
+        let address = reply["address"].clone();
+        let mut item = match fields {
             Some(fields) => {
                 let detail = match fields.iter().any(|f| detail_key(f)) {
-                    true => Some(rc::detail_keys_sized(
-                        reply.clone(),
-                        asked,
-                        (comments_cursor, size),
-                    )?),
+                    true => Some(rc::detail_keys_sized(reply.clone(), asked, (cursor, size))?),
                     false => None,
                 };
-                let item = rc::object_fields(&reply, detail.as_ref(), fields);
-                single::fields_or_revision(item, page_cursor, comments_cursor)
+                rc::object_fields(&reply, detail.as_ref(), fields)
             }
-            None => single::card(rc::detail(reply, asked, None)?, page_cursor),
+            None => rc::detail(reply, asked, None)?,
         };
+        // Each item of a read of more addresses names its object.
+        if many {
+            item["address"] = address;
+        }
+        items.push(item);
     }
-    pack::pack_many(slice, start, found, archived, missing, fields, size)
+    if !many {
+        return Ok(items.remove(0));
+    }
+    let mut out = json!({"items": items});
+    if !archived.is_empty() {
+        out["archived"] = json!(archived);
+    }
+    if !missing.is_empty() {
+        out["missing"] = json!(missing);
+    }
+    Ok(out)
 }
 
 fn detail_key(field: &str) -> bool {
     rc::DETAIL_FIELDS.contains(&rc::head(field))
 }
 
+/// The named fields of one revision: list fields, detail keys and document fields. The
+/// comments are the page at `comments_cursor`. The state fields stay current.
 async fn named(
     pool: &Pool,
     workspace: &str,
@@ -157,6 +148,7 @@ async fn named(
         true => Some(rc::detail_keys_sized(reply.clone(), asked, comments)?),
         false => None,
     };
+    // The number of present children is the total of their list.
     if fields.iter().any(|f| f == "children") {
         let filter = joppa::node_filter::NodeFilter {
             depth: Some(1),
@@ -169,8 +161,8 @@ async fn named(
     Ok(rc::object_fields(&reply, detail.as_ref(), fields))
 }
 
+/// The revision headers in pages of 25, oldest first: items, total and next_cursor.
 fn history_page(mut reply: Value, asked: &str, cursor: Option<&str>) -> anyhow::Result<Value> {
-    let start = cursor.and_then(|c| c.parse::<usize>().ok()).unwrap_or(0);
     let revisions = match reply["revisions"].take() {
         Value::Array(revisions) => revisions,
         _ => vec![],
@@ -183,7 +175,5 @@ fn history_page(mut reply: Value, asked: &str, cursor: Option<&str>) -> anyhow::
             out[key] = page[key].clone();
         }
     }
-    Ok(joppa::mcp_budget::pack_array(out, "items", |i| {
-        (start + i + 1).to_string()
-    }))
+    Ok(out)
 }

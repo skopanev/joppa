@@ -75,7 +75,7 @@ pub async fn search(
         text("workspace")?,
         text("query")?,
         &filter,
-        limit(a, 5)? as i64,
+        limit(a, 10)? as i64,
         embedder,
         flags,
     )
@@ -103,47 +103,4 @@ pub fn history_args(a: &Value) -> anyhow::Result<Value> {
     let mut args = a.clone();
     args["limit"] = json!(limit_to(a, rc::PAGE, HISTORY_MAX)?);
     Ok(args)
-}
-
-const RECORD_CURSOR_ERR: &str = "invalid record cursor, start again without cursor";
-
-/// joppa_record_results: when `cursor` is sent, bind in read-only mode so later pages of
-/// `unbound` add no duplicate report or journal entry.
-pub async fn record_results(
-    pool: &Pool,
-    workspace: &str,
-    actor: &str,
-    a: &Value,
-) -> anyhow::Result<Value> {
-    let offset = match &a["cursor"] {
-        Value::Null => None,
-        v => {
-            let s = v.as_str().context("cursor must be a string")?;
-            let n: usize = s
-                .parse()
-                .ok()
-                .filter(|&n| n >= 1)
-                .context(RECORD_CURSOR_ERR)?;
-            Some(n)
-        }
-    };
-    let mut run_args = a.clone();
-    if let Some(map) = run_args.as_object_mut() {
-        map.remove("cursor");
-    }
-    if offset.is_some() {
-        run_args["dry_run"] = json!(true);
-    }
-    let mut reply = store::record_results(pool, workspace, actor, &run_args).await?;
-    if let Some(off) = offset {
-        let total = reply["unbound"].as_array().map_or(0, Vec::len);
-        ensure!(off < total, "{RECORD_CURSOR_ERR}");
-        if a["dry_run"] != true
-            && let Some(map) = reply.as_object_mut()
-        {
-            map.remove("dry_run");
-            map.remove("bound");
-        }
-    }
-    Ok(reply)
 }

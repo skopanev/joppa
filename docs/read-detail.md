@@ -117,11 +117,7 @@ duplicate address gives the object again, and an alias or a public item ID gives
 - With 2 or more addresses, each unknown address goes into `missing`, a list in the order of
   the request, and the found objects stay in `items`. `missing` shows only when it is not
   empty. One unknown address alone is refused: `unknown object: <address>`.
-- Multi-address reads pack items within 8192 wire bytes and set `next_cursor` to the next
-  address index. Single-address reads above 8192 wire bytes drop inline `relations`
-  (`relations_paged: true`), else return small default `data` fields with `data_keys` and
-  `next_cursor` (`data:<index>` and `field:<key>:<byte_offset>`) so `cursor` pages every
-  omitted field and UTF-8 text chunk without loss.
+- A reply of 2 or more objects above 256 KB is refused. A read of one object comes in full.
 
 ## Named fields of an object read by its address
 

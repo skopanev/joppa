@@ -46,24 +46,11 @@ async fn joppa_help_gives_a_short_table_of_contents_and_one_part_on_request() ->
         ("process", "11111"),
         ("examples", "requirement"),
     ] {
-        let mut args = json!({"section":section});
-        if section == "examples" {
-            args["workspace"] = json!(w.ws);
-        }
-        let (_, rpc) = w.mcp_raw(Some(&w.bot), "joppa_help", args).await?;
-        ensure!(rpc.to_string().len() <= 8192, "{section}: {rpc}");
-        let one: Value = serde_json::from_str(
-            rpc["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap_or_default(),
-        )?;
-        let found = keys(&one);
-        let allowed = found == [section]
-            || (found.len() == 2
-                && found.contains(&section.to_owned())
-                && found.contains(&"next_cursor".to_owned()));
+        let one = help(json!({"section":section}))
+            .await?
+            .map_err(anyhow::Error::msg)?;
         ensure!(
-            allowed && one[section].to_string().contains(check),
+            keys(&one) == [section] && one[section].to_string().contains(check),
             "{section}: {one}"
         );
     }

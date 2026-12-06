@@ -14,7 +14,7 @@ pub(super) const WORKSPACE: &str = "workspace key or alias";
 /// The status tones of the status filter.
 const TONES: &str = "tone or list: red, purple, yellow, orange, blue, green";
 
-pub(super) fn one_or_list(description: &str) -> Value {
+fn one_or_list(description: &str) -> Value {
     json!({"type":["string","array"],"items":{"type":"string"},"description":description})
 }
 
@@ -91,7 +91,7 @@ pub(super) fn search() -> Value {
         json!({
             "workspace": text(WORKSPACE),
             "query": {"type":"string","minLength":1,"maxLength":2000,"description":"words or a copied public ID"},
-            "limit": {"type":"integer","minimum":1,"maximum":25,"description":"default 5"},
+            "limit": {"type":"integer","minimum":1,"maximum":25,"description":"default 10"},
             "cursor": text(CURSOR),
             "all_versions": {"type":"boolean","description":"also past revisions and archived objects"},
             "all_workspaces": {"type":"boolean","description":"every readable workspace"},

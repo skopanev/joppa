@@ -135,7 +135,6 @@ pub fn list_needs(fields: Option<&[String]>) -> CardNeeds {
         true => CardNeeds::default(),
         false => card_needs(Some(&wanted)),
     };
-    needs.edges = fields.into_iter().flatten().any(|f| head(f) == "relations");
     let names = fields.into_iter().flatten().map(|f| head(f));
     needs.dependency = names
         .into_iter()

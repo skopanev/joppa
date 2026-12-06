@@ -7,11 +7,7 @@ pub async fn read_objects(
     actor: &str,
     scope: &ObjectScope<'_>,
 ) -> Result<Value> {
-    let needs = CardNeeds {
-        edges: scope.data,
-        ..CardNeeds::default()
-    };
-    read(pool, workspace, actor, scope, needs, None).await
+    read(pool, workspace, actor, scope, CardNeeds::default(), None).await
 }
 
 /// `read_objects` with list detail facts (`notes`, `counts`, `references`) in the same snapshot.
@@ -36,16 +32,12 @@ pub async fn relation_members(
     key: &str,
     (limit, cursor, data, keys): (usize, Option<&str>, bool, &[String]),
 ) -> Result<Value> {
-    let needs = CardNeeds {
-        edges: data,
-        ..CardNeeds::default()
-    };
     relation_members_with(
         pool,
         workspace,
         actor,
         key,
-        (limit, cursor, data, needs, keys),
+        (limit, cursor, data, CardNeeds::default(), keys),
     )
     .await
 }

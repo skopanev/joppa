@@ -68,7 +68,7 @@ async fn an_mcp_write_builds_no_summary_and_no_system_ids_and_registers_each_ite
     };
     let found = measure(&w.pool, tool).await?;
     ensure!(
-        found.naming(&["joppa.register_item"]) == 1 && found.naming(&[SYSTEM_IDS]) == 0,
+        found.naming(&["joppa.register_item"]) == 60 && found.naming(&[SYSTEM_IDS]) == 0,
         "MCP: {found}"
     );
     // A retry with the same request_id gives an equal reply from the stored receipt.

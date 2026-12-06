@@ -68,11 +68,11 @@ async fn fields_name_the_keys_of_an_object_read_by_its_address() -> Result<()> {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for name in ["joppa_objects", "joppa_search"] {
+    for (name, count) in [("joppa_objects", 27), ("joppa_search", 15)] {
         let tool = all.iter().find(|t| t["name"] == name);
         let properties = tool.map(|t| &t["inputSchema"]["properties"]);
         let described = properties.and_then(Value::as_object).is_some_and(|p| {
-            !p.is_empty()
+            p.len() == count
                 && p.values()
                     .all(|v| v["description"].as_str().is_some_and(|d| !d.is_empty()))
         });
@@ -144,14 +144,15 @@ async fn a_list_reply_above_256_kb_is_refused_and_one_object_comes_in_full() -> 
     let tree = w.mcp(&w.bot, "joppa_tree", json!({})).await?;
     let tree = tree.map_err(anyhow::Error::msg)?;
     let mut types = tree["schema"]["types"].clone();
-    types["requirement"]["field_max_length"] = json!(20_000);
+    types["requirement"]["field_max_length"] = json!(262_144);
     let schema = json!({"op":"set_tree_schema","revision":tree["schema"]["revision"],
         "types":types,"reason":"Long texts"});
     w.command(&w.owner, schema)
         .await?
         .map_err(anyhow::Error::msg)?;
-    let body = "x".repeat(20_000);
+    let body = "x".repeat(262_144);
     save(&w, "big", &body, json!({})).await?;
+    // One object above 256 KB comes in full; a list with it is refused, and fields narrow it.
     let (code, one) = w
         .mcp_raw(
             Some(&w.bot),
@@ -159,31 +160,22 @@ async fn a_list_reply_above_256_kb_is_refused_and_one_object_comes_in_full() -> 
             json!({"workspace":w.ws,"address":"requirement:big"}),
         )
         .await?;
-    let wire = one.to_string();
     let text = one["result"]["content"][0]["text"].as_str().unwrap_or("");
     let one: Value = serde_json::from_str(text)?;
     let ceiling =
-        "reply exceeds 8 KB: narrow the request with fields, fewer addresses or cursor";
+        "reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit";
+    let both = read(&w, json!({"address":"requirement:big,requirement:r"})).await?;
     let list = read(&w, json!({"fields":["data"]})).await?;
-    let (narrow_code, narrow_rpc) = w
-        .mcp_raw(
-            Some(&w.bot),
-            "joppa_objects",
-            json!({"workspace":w.ws,"address":"requirement:big,requirement:r","fields":["title"]}),
-        )
-        .await?;
-    let narrow: Value =
-        serde_json::from_str(narrow_rpc["result"]["content"][0]["text"].as_str().unwrap_or(""))?;
+    let narrow = json!({"address":"requirement:big,requirement:r","fields":["title"]});
+    let narrow = ok(&w, narrow).await?;
     ensure!(
         code == 200
-            && wire.len() <= 8192
-            && one["next_cursor"] == "data:0"
+            && text.len() > 262_144
+            && one["data"]["body"] == json!(body)
+            && both == Err(ceiling.into())
             && list == Err(ceiling.into())
-            && narrow_code == 200
-            && narrow_rpc.to_string().len() <= 8192
-            && narrow["items"][0]["title"] == "big"
-            && narrow["items"][1]["title"] == "R",
-        "{list:?} {narrow} {one}"
+            && narrow["items"][0]["title"] == "big",
+        "{both:?} {list:?} {narrow}"
     );
     Ok(())
 }

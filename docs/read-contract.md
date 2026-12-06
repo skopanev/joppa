@@ -18,10 +18,10 @@ MCP reads have one shape. There is no `verbose` switch.
   request named an alias of the object.
 - No key gives a default value: a flag shows only when it is `true`. Read a missing flag as
   `false`.
-- Every MCP `tools/call` reply stays at or below 8 KB (8192 wire bytes). Collection, help and
-  tree reads pack pages within 8192 wire bytes and return `next_cursor`. An unpageable reply
-  above 8192 bytes is refused:
-  `reply exceeds 8 KB: narrow the request with fields, fewer addresses or cursor`.
+- An MCP reply with an `items` or a `files` list holds at most 256 KB (262144 bytes). A
+  larger list is refused:
+  `reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit`.
+  A read of one object without such a list comes in full, because one field can hold 256 KiB.
 - Each MCP read takes a public item ID such as `joppa-R-DP6KXM62` where it takes an
   address: `address`, `parent`, `related_to` and `relations_of` of `joppa_objects`, and `parent`
   of `joppa_search`. A read of one object by its item ID gives its
@@ -46,9 +46,9 @@ MCP reads have one shape. There is no `verbose` switch.
 | `joppa_objects` with `in_relation` | clamped to 25 | `next_cursor` and `total` |
 | `joppa_objects` with `history: true` | fixed pages of 25 | `next_cursor` and `total` |
 | `joppa_objects` comments (`fields: ["comments"]`) | 25, or `limit` 1 to 25 on a read of one address | `comments_cursor` |
-| `joppa_attachments` | default 25, 1 to 100, packed within 8 KB | `next_cursor` |
-| `joppa_history` | clamped to 25, default 25, packed within 8 KB | `next_cursor` and `total` |
-| `joppa_search` | clamped to 25, default 5, packed within 8 KB | `next_cursor` and `total` |
+| `joppa_attachments` | without `limit` all files, else 1 to 100 | `next_cursor` |
+| `joppa_history` | clamped to 25, default 25 | `next_cursor` and `total` |
+| `joppa_search` | clamped to 25, default 10 | `next_cursor` and `total` |
 | `joppa_list` | fixed pages of 25 | `next_cursor` and `total` |
 
 Every MCP list reply is `{items, total, next_cursor}`. `total` counts every matching entry,

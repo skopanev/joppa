@@ -130,7 +130,7 @@ pub(super) async fn list_rows(
             item["relations"] = serde_json::from_str::<Value>(&relations)?;
         }
     }
-    if scope.data && needs.edges {
+    if scope.data {
         filter_list_relations(conn, &workspace, &mut items, archived).await?;
     }
     if let Some(facts) = &sorted.facts {
