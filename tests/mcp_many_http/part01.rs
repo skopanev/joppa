@@ -101,12 +101,27 @@ async fn one_read_gives_up_to_25_objects_with_their_addresses() -> Result<()> {
         let reply = read(&w, args.clone()).await?;
         ensure!(reply == Err(error.into()), "{args}: {reply:?}");
     }
-    let page = ["requirement:s"; 100].join(",");
-    let page = ok(&w, json!({"address":page})).await?;
+    let hundred = ["requirement:s"; 100].join(",");
+    let (mut items, mut cursor) = (Vec::new(), Value::Null);
+    loop {
+        let mut args = json!({"workspace":w.ws,"address":hundred});
+        if !cursor.is_null() {
+            args["cursor"] = cursor.clone();
+        }
+        let (_, rpc) = w.mcp_raw(Some(&w.bot), "joppa_objects", args).await?;
+        ensure!(rpc.to_string().len() <= 8192, "{rpc}");
+        let page: Value =
+            serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap_or(""))?;
+        items.extend(page["items"].as_array().cloned().unwrap_or_default());
+        match page.get("next_cursor") {
+            Some(next) if next.is_string() => cursor = next.clone(),
+            _ => break,
+        }
+    }
     ensure!(
-        page["items"].as_array().map(Vec::len) == Some(100)
-            && page["items"][99] == named(&s, "requirement:s"),
-        "{page}"
+        items.len() == 100 && items[99] == named(&s, "requirement:s"),
+        "{}",
+        items.len()
     );
     Ok(())
 }

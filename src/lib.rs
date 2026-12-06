@@ -29,6 +29,7 @@ pub mod inbox;
 mod intake;
 pub mod manual_checks;
 pub mod map_pairs;
+pub mod mcp_budget;
 pub mod mcp_lean;
 pub mod mcp_shapes;
 pub mod model;

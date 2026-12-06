@@ -13,7 +13,7 @@ pub fn tools() -> [Value; 2] {
     [
         super::tool(
             "joppa_attach",
-            "Attach a file of 1 byte to 50 MiB to an object. Send exactly one of content, content_base64, url or upload. The reply gives a download url, valid 15 minutes.",
+            "Attach 1 B to 50 MiB via content, content_base64, url or upload. Gives a 15-min url.",
             json!({"workspace":text(WORKSPACE),"target":text("object address"),"filename":text("file name"),
                 "content_type":text("default: from url, else binary"),
                 "content":text("UTF-8 text"),"content_base64":text("the bytes in base64"),
@@ -26,10 +26,10 @@ pub fn tools() -> [Value; 2] {
         ),
         super::tool(
             "joppa_attachments",
-            "List the files of an object, newest first, with a download url, valid 15 minutes.",
+            "List object files newest first with 15-min download urls.",
             json!({"workspace":text(WORKSPACE),"target":text("object address"),
                 "removed":{"type":"boolean","description":"also detached in 14 days"},
-                "limit":{"type":"integer","minimum":1,"maximum":100,"description":"without it, all files"},
+                "limit":{"type":"integer","minimum":1,"maximum":100,"description":"default 25"},
                 "cursor":text(CURSOR)}),
             json!(["target"]),
         ),
@@ -107,7 +107,7 @@ pub async fn attachments(pool: &Pool, actor: &str, a: &Value) -> Result<Value> {
         value => value.as_bool().context("removed must be a boolean")?,
     };
     let limit = match &a["limit"] {
-        Value::Null => None,
+        Value::Null => Some(25),
         value => Some(
             value
                 .as_u64()

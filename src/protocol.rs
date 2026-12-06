@@ -17,6 +17,8 @@ mod schemas;
 mod tests;
 #[path = "protocol_tools.rs"]
 mod tools;
+#[path = "protocol_tree.rs"]
+mod tree;
 #[path = "protocol_workspace.rs"]
 mod workspace;
 pub(crate) use tools::tool;
@@ -65,7 +67,16 @@ pub async fn handle(
             let (name, args) = (&msg["params"]["name"], &msg["params"]["arguments"]);
             let v = joppa::mcp_lean::lean(name.as_str().unwrap_or(""), args, v);
             let text = joppa::mcp_lean::text(&v)?;
-            Ok(json!({"content":[{"type":"text","text":text}]}))
+            let result = json!({"content":[{"type":"text","text":text}]});
+            let rpc_len = json!({"jsonrpc":"2.0","id":id,"result":&result})
+                .to_string()
+                .len();
+            anyhow::ensure!(
+                rpc_len <= joppa::mcp_lean::REPLY_MAX,
+                "{}",
+                joppa::mcp_budget::REFUSAL
+            );
+            Ok(result)
         }),
         _ => {
             return Some(
@@ -86,7 +97,8 @@ async fn call(
     msg: &Value,
     embedder: Option<&joppa::embeddings::Embedder>,
 ) -> anyhow::Result<Value> {
-    let a = &msg["params"]["arguments"];
+    let raw_args = &msg["params"]["arguments"];
+    let a = raw_args;
     let name = msg["params"]["name"].as_str().unwrap_or("");
     joppa::write_key::check_tool(name, a)?;
     schemas::check_arguments(name, a)?;
@@ -104,24 +116,10 @@ async fn call(
             Ok(a) => pages::search(pool, actor, &a, embedder).await,
             Err(e) => Err(e),
         },
-        "joppa_tree" => {
-            store::tree_schema(
-                pool,
-                field("workspace")?,
-                actor,
-                a.get("revision")
-                    .map(|v| {
-                        v.as_u64()
-                            .and_then(|n| u32::try_from(n).ok())
-                            .ok_or_else(|| anyhow::anyhow!("invalid schema revision"))
-                    })
-                    .transpose()?,
-            )
-            .await
-        }
+        "joppa_tree" => return tree::tree(pool, actor, a, raw_args).await,
         "joppa_attach" => files::attach(pool, actor, a).await,
         "joppa_attachments" => files::attachments(pool, actor, a).await,
-        "joppa_record_results" => store::record_results(pool, field("workspace")?, actor, a).await,
+        "joppa_record_results" => pages::record_results(pool, field("workspace")?, actor, a).await,
         "joppa_history" => {
             let args = pages::history_args(a)?;
             store::read_history_lean(pool, field("workspace")?, actor, &args).await

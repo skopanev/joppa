@@ -1,5 +1,7 @@
-//! The lean MCP replies (requirement:read-contract): no echo of the request, no workspace,
-//! no snapshot position and no default values. The HTTP routes keep their own shapes.
+//! The lean MCP replies (requirement:read-contract and requirement:pzmhl4nq): no echo of the
+//! request, no workspace, no snapshot position, no default values, and at most 8192 bytes.
+pub use crate::mcp_budget::REPLY_MAX;
+use crate::mcp_budget::{REFUSAL, compact_batch, pack_array, page_record, wire_fits};
 use serde_json::{Map, Value, json};
 
 /// The tools whose replies give no workspace, no position and no echo of the address.
@@ -36,19 +38,10 @@ fn each(value: &mut Value, key: &str, mut f: impl FnMut(&mut Value)) {
     }
 }
 
-/// The largest text of an MCP tool reply with a list of items: 256 KiB.
-pub const REPLY_MAX: usize = 262_144;
-
-/// The text of a tool reply. A reply with an `items` or a `files` list above REPLY_MAX is
-/// refused, so a client never gets a cut list. One object without such a list comes in full:
-/// one field can hold 256 KiB.
+/// The text of a tool reply. Every MCP tool reply above REPLY_MAX (8192 bytes) is refused.
 pub fn text(reply: &Value) -> anyhow::Result<String> {
     let text = reply.to_string();
-    let list = reply["items"].is_array() || reply["files"].is_array();
-    anyhow::ensure!(
-        text.len() <= REPLY_MAX || !list,
-        "reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit"
-    );
+    anyhow::ensure!(text.len() <= REPLY_MAX, "{REFUSAL}");
     Ok(text)
 }
 
@@ -62,7 +55,39 @@ pub fn lean(tool: &str, args: &Value, mut reply: Value) -> Value {
         drop_value(&mut reply, &["target"], &args["target"]);
     }
     match tool {
-        "joppa_search" => search(&mut reply, args),
+        "joppa_search" => {
+            search(&mut reply, args);
+            let offset = args["cursor"]
+                .as_str()
+                .and_then(|c| c.parse::<usize>().ok())
+                .unwrap_or(0);
+            reply = pack_array(reply, "items", |i| (offset + i + 1).to_string());
+        }
+        "joppa_history" => {
+            let positions: Vec<i64> = reply["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| i["position"].as_i64().unwrap_or(0))
+                .collect();
+            reply = pack_array(reply, "items", |i| format!("h{}", positions[i]));
+        }
+        "joppa_attachments" => {
+            let ids: Vec<String> = reply["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| f["id"].as_str().unwrap_or_default().to_owned())
+                .collect();
+            reply = pack_array(reply, "files", |i| ids[i].clone());
+        }
+        "joppa_list" => {
+            let start = args["cursor"]
+                .as_str()
+                .and_then(|c| c.parse::<usize>().ok())
+                .unwrap_or(0);
+            reply = pack_array(reply, "items", |i| (start + i + 1).to_string());
+        }
         "joppa_tree" => tree(&mut reply, args),
         "joppa_command" | "joppa_batch" => {
             match reply.get_mut("results").and_then(Value::as_array_mut) {
@@ -70,25 +95,30 @@ pub fn lean(tool: &str, args: &Value, mut reply: Value) -> Value {
                 None => write(&mut reply),
             }
             drop_value(&mut reply, &["replayed"], &json!(false));
+            if tool == "joppa_batch" && !wire_fits(&reply) {
+                compact_batch(&mut reply);
+            }
         }
         "joppa_attach" => drop_value(&mut reply, &["replayed"], &json!(false)),
-        // A record gives no commit and no actor, and `unbound` stays, also when it is empty.
-        // A dry run keeps its commit, so the caller sees what the check read.
         "joppa_record_results" => {
             drop_value(&mut reply, &["replayed"], &json!(false));
             match reply["dry_run"] == true {
                 true => drop_keys(&mut reply, &["actor"]),
                 false => drop_keys(&mut reply, &["commit", "actor"]),
             }
+            let offset = args["cursor"]
+                .as_str()
+                .and_then(|c| c.parse::<usize>().ok())
+                .unwrap_or(0);
+            page_record(&mut reply, offset);
         }
-        // A mark keeps its alias and nodes, and gives no reason (ac:flg87alq).
         "joppa_history_mark" => drop_keys(&mut reply, &["reason"]),
         _ => {}
     }
     reply
 }
 
-/// The keys that a search hit gives for `fields`; the address always comes.
+/// The keys that a search hit gives for `fields`. The address always comes.
 pub const SEARCH_FIELDS: [&str; 4] = ["title", "excerpt", "revision", "status"];
 
 /// Refuse a search `fields` entry outside SEARCH_FIELDS, before the search runs.
@@ -104,9 +134,6 @@ pub fn search_fields(args: &Value) -> anyhow::Result<Option<Vec<String>>> {
     Ok(Some(fields))
 }
 
-/// A search page: no index counters, and each hit names itself by its address. A hit has no
-/// score. With `fields` it gives only its address and the named keys; without them it gives
-/// no status.
 fn search(reply: &mut Value, args: &Value) {
     drop_keys(reply, &["embedded", "indexed", "mode", "semantic_status"]);
     let fields = search_fields(args).ok().flatten();
@@ -129,10 +156,6 @@ fn search(reply: &mut Value, args: &Value) {
     });
 }
 
-/// The tree schema: one revision, no write header, no copy of the status rules of the types,
-/// no colours and no false type flags (D2). `priorities` is the list that applies (D3). A type
-/// gives no board field, no board flag of a typed field and no default title limit. The
-/// workspace key shows only when the request named an alias.
 fn tree(reply: &mut Value, args: &Value) {
     drop_keys(reply, &["current_revision"]);
     drop_value(reply, &["workspace_key"], &args["workspace"]);
@@ -165,8 +188,6 @@ fn tree(reply: &mut Value, args: &Value) {
     }
 }
 
-/// One write result: when `object` names the saved object and its revision, `command` gives
-/// only its op.
 fn write(result: &mut Value) {
     let saved = &result["object"];
     if saved["address"].is_string() && saved["revision"].is_number() {
@@ -176,50 +197,5 @@ fn write(result: &mut Value) {
 }
 
 #[cfg(test)]
-mod reply_ceiling {
-    use super::*;
-
-    #[test]
-    fn a_list_reply_text_above_256_kib_is_refused() {
-        // {"items":[""]} has 14 bytes around the text.
-        let at = json!({"items": ["x".repeat(REPLY_MAX - 14)]});
-        assert_eq!(text(&at).map(|t| t.len()).ok(), Some(REPLY_MAX));
-        let above = json!({"items": ["x".repeat(REPLY_MAX - 13)]});
-        let error = text(&above).unwrap_err().to_string();
-        assert!(error.starts_with("reply exceeds 256 KB; narrow the request"));
-        // One object has no items and comes in full.
-        let object = json!({"data": {"body": "x".repeat(REPLY_MAX)}});
-        assert!(text(&object).is_ok_and(|t| t.len() > REPLY_MAX));
-    }
-
-    // ac:flg87alq, ac:read-mcp-echoes
-    #[test]
-    fn a_record_and_a_mark_reply_echo_no_commit_actor_or_reason() {
-        let record = json!({"record":7,"commit":"a".repeat(40),"tests":1,"replayed":false,
-            "actor":"bot","position":12,"unbound":[]});
-        let reply = lean("joppa_record_results", &json!({}), record);
-        let lean_record = json!({"record":7,"tests":1,"position":12,"unbound":[]});
-        assert_eq!(reply, lean_record);
-        let retry = json!({"record":7,"commit":"a","tests":1,"replayed":true,"actor":"bot",
-            "position":13,"unbound":[]});
-        let reply = lean("joppa_record_results", &json!({}), retry);
-        let replayed = json!({"record":7,"tests":1,"replayed":true,"position":13,"unbound":[]});
-        assert_eq!(reply, replayed);
-        let mark = json!({"position":5,"status":"processed","actor":"bot","at":"t",
-            "reason":"Read","nodes":["task:t"],"alias":"p5"});
-        let reply = lean("joppa_history_mark", &json!({"reason":"Read"}), mark);
-        let kept = json!({"position":5,"status":"processed","actor":"bot","at":"t",
-            "nodes":["task:t"],"alias":"p5"});
-        assert_eq!(reply, kept);
-    }
-
-    #[test]
-    fn a_files_reply_text_above_256_kib_is_refused() {
-        // {"files":[""]} has 14 bytes around the text.
-        let at = json!({"files": ["x".repeat(REPLY_MAX - 14)]});
-        assert_eq!(text(&at).map(|t| t.len()).ok(), Some(REPLY_MAX));
-        let above = json!({"files": ["x".repeat(REPLY_MAX - 13)]});
-        let error = text(&above).unwrap_err().to_string();
-        assert!(error.starts_with("reply exceeds 256 KB; narrow the request"));
-    }
-}
+#[path = "mcp_lean_tests.rs"]
+mod reply_ceiling;

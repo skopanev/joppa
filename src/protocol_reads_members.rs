@@ -1,10 +1,11 @@
 //! The member read of joppa_objects: the nodes of one relation key (src/relation_members.rs).
 use super::{check, number};
 use deadpool_postgres::Pool;
-use joppa::{read_compact as rc, store};
+use joppa::{mcp_budget::pack_array, read_compact as rc, store};
 use serde_json::Value;
 
-/// The member read of one relation (src/relation_members.rs), in pages of 25.
+/// The member read of one relation (src/relation_members.rs), in pages of at most 25 items and
+/// 8192 wire bytes.
 pub(super) async fn read(
     pool: &Pool,
     workspace: &str,
@@ -22,7 +23,6 @@ pub(super) async fn read(
     let mut needs = rc::list_needs(fields.as_deref());
     needs.all_versions = all_versions;
     let cursor = a["cursor"].as_str();
-    // Each relations.<key> of fields names a relation of the registry (ac:ig3uv35d).
     let keys = joppa::relation_members::relation_keys(fields.as_deref().unwrap_or_default());
     let page = (limit, cursor, data, needs, keys.as_slice());
     let reply = store::relation_members_with(pool, workspace, actor, key, page).await?;
@@ -32,8 +32,17 @@ pub(super) async fn read(
         check(fields, false, &data)?;
     }
     let mut reply = rc::list(reply, fields.as_deref());
-    if let Some(items) = reply["items"].as_array_mut() {
-        items.iter_mut().for_each(joppa::relation_members::nest);
+    if let Some(map) = reply.as_object_mut() {
+        map.remove("workspace");
+        map.remove("position");
     }
-    Ok(reply)
+    let mut addresses = Vec::new();
+    if let Some(items) = reply["items"].as_array_mut() {
+        for item in items {
+            *item = super::address::trim_list_item(std::mem::take(item));
+            joppa::relation_members::nest(item);
+            addresses.push(item["address"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    Ok(pack_array(reply, "items", |i| addresses[i].clone()))
 }

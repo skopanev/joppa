@@ -6,7 +6,7 @@ use joppa::store;
 use serde_json::{Value, json};
 
 /// The tools that read or write one workspace.
-const TOOLS: [&str; 11] = [
+const TOOLS: [&str; 10] = [
     "joppa_objects",
     "joppa_search",
     "joppa_tree",
@@ -17,7 +17,6 @@ const TOOLS: [&str; 11] = [
     "joppa_history_mark",
     "joppa_command",
     "joppa_batch",
-    "joppa_help",
 ];
 
 /// The keys that can hold a public item ID, which names its own workspace.
@@ -116,8 +115,20 @@ pub(super) async fn with_workspace(
     a: &Value,
 ) -> anyhow::Result<Option<Value>> {
     let sent = a["workspace"].as_str().is_some_and(|w| !w.is_empty());
-    let none_needed = name == "joppa_help" && a["section"] != "examples";
-    if sent || none_needed || !TOOLS.contains(&name) {
+    if sent {
+        return Ok(None);
+    }
+    if name == "joppa_help" {
+        if a["section"] == "examples"
+            && let Some(ws) = joppa::write_key::current()
+        {
+            let mut out = a.clone();
+            out["workspace"] = json!(ws);
+            return Ok(Some(out));
+        }
+        return Ok(None);
+    }
+    if !TOOLS.contains(&name) {
         return Ok(None);
     }
     let mut out = a.clone();
@@ -133,6 +144,46 @@ pub(super) async fn with_workspace(
         (true, all) => json!(only_workspace(pool, actor, all).await?),
     };
     Ok(Some(out))
+}
+
+/// The arguments with public item IDs in `keys` resolved to addresses, and `workspace`
+/// inferred from a write key or the item IDs when absent.
+pub(super) async fn with_addresses(
+    pool: &Pool,
+    actor: &str,
+    a: &Value,
+    keys: &[&str],
+) -> anyhow::Result<Value> {
+    use anyhow::Context;
+    let mut a = a.clone();
+    if a["workspace"].as_str().is_none_or(str::is_empty) {
+        if let Some(ws) = joppa::write_key::current() {
+            a["workspace"] = json!(ws);
+        } else {
+            let ids = collect_item_ids(&a, keys);
+            anyhow::ensure!(!ids.is_empty(), "missing workspace");
+            a["workspace"] = json!(store::item_workspace(pool, actor, &ids).await?);
+        }
+    }
+    let workspace = a["workspace"]
+        .as_str()
+        .context("missing workspace")?
+        .to_owned();
+    for key in keys {
+        if let Some(val) = a.get_mut(*key) {
+            resolve_value(pool, &workspace, actor, key, val).await?;
+        }
+    }
+    if keys.contains(&"parent")
+        && let Some(tiers) = a.get_mut("tiers").and_then(Value::as_array_mut)
+    {
+        for tier in tiers {
+            if let Some(val) = tier.get_mut("parent") {
+                resolve_value(pool, &workspace, actor, "parent", val).await?;
+            }
+        }
+    }
+    Ok(a)
 }
 
 /// The one workspace that `actor` reads, else a refusal that names the choices. With `first`,

@@ -84,8 +84,19 @@ async fn a_read_of_many_addresses_keeps_order_duplicates_aliases_and_unknown_obj
             }
             args
         };
-        let reply = ok(&w, with(json!({"address": asked.join(",")}))).await?;
-        let items = reply["items"].as_array().cloned().unwrap_or_default();
+        let (mut items, mut cur) = (Vec::new(), Value::Null);
+        loop {
+            let mut req = with(json!({"address": asked.join(",")}));
+            if !cur.is_null() {
+                req["cursor"] = cur.clone();
+            }
+            let page = ok(&w, req).await?;
+            items.extend(page["items"].as_array().cloned().unwrap_or_default());
+            match page.get("next_cursor") {
+                Some(next) if next.is_string() => cur = next.clone(),
+                _ => break,
+            }
+        }
         let order: Vec<&str> = items.iter().filter_map(|i| i["address"].as_str()).collect();
         ensure!(order == expected, "{fields:?}: {order:?}");
         // Each item equals the read of its one address, plus the address.
@@ -94,7 +105,7 @@ async fn a_read_of_many_addresses_keeps_order_duplicates_aliases_and_unknown_obj
             one["address"] = json!(address);
             ensure!(*item == one, "{fields:?} {address}: {item} {one}");
         }
-        ensure!(items[0] == items[3], "{reply}");
+        ensure!(items[0] == items[3], "{items:?}");
     }
     for (address, missing) in [("ac:c001,ac:nope", "ac:nope"), ("ac:c001,nope:x", "nope:x")] {
         let reply = ok(&w, json!({"address": address, "fields": ["title"]})).await?;

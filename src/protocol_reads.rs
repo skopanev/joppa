@@ -1,60 +1,20 @@
-//! The compact MCP read of joppa_objects (requirement:read-contract).
+//! The compact MCP read of joppa_objects (requirement:read-contract and requirement:pzmhl4nq).
 use anyhow::Context;
 use deadpool_postgres::Pool;
-use joppa::{read_compact as rc, read_shapes, store};
+use joppa::{mcp_budget::pack_array, read_compact as rc, read_shapes, store};
 use serde_json::{Value, json};
+
+pub(super) use super::workspace::with_addresses;
 
 pub async fn compact(pool: &Pool, actor: &str, _name: &str, a: &Value) -> anyhow::Result<Value> {
     let keys = ["address", "parent", "related_to", "relations_of"];
     let resolved = with_addresses(pool, actor, a, &keys).await?;
     let mut reply = objects(pool, actor, &resolved).await?;
-    // A read of one object by its public item ID names the address that it resolved.
     let address = &resolved["address"];
     if a["address"] != *address && reply.get("items").is_none() && reply.is_object() {
         reply["address"] = address.clone();
     }
     Ok(reply)
-}
-
-/// The request with each public item ID in `keys`, also in a list separated by commas,
-/// replaced by the address of its object. A request without a workspace reads the workspace
-/// of its public item IDs.
-pub(super) async fn with_addresses(
-    pool: &Pool,
-    actor: &str,
-    a: &Value,
-    keys: &[&str],
-) -> anyhow::Result<Value> {
-    let mut a = a.clone();
-    if a["workspace"].as_str().is_none_or(str::is_empty) {
-        if let Some(ws) = joppa::write_key::current() {
-            a["workspace"] = json!(ws);
-        } else {
-            let ids = super::workspace::collect_item_ids(&a, keys);
-            anyhow::ensure!(!ids.is_empty(), "missing workspace");
-            a["workspace"] = json!(store::item_workspace(pool, actor, &ids).await?);
-        }
-    }
-    let workspace = a["workspace"]
-        .as_str()
-        .context("missing workspace")?
-        .to_owned();
-    let workspace = workspace.as_str();
-    for key in keys {
-        if let Some(val) = a.get_mut(*key) {
-            super::workspace::resolve_value(pool, workspace, actor, key, val).await?;
-        }
-    }
-    if keys.contains(&"parent")
-        && let Some(tiers) = a.get_mut("tiers").and_then(Value::as_array_mut)
-    {
-        for tier in tiers {
-            if let Some(val) = tier.get_mut("parent") {
-                super::workspace::resolve_value(pool, workspace, actor, "parent", val).await?;
-            }
-        }
-    }
-    Ok(a)
 }
 
 fn number(a: &Value, key: &str) -> anyhow::Result<Option<u64>> {
@@ -71,12 +31,17 @@ fn flag(a: &Value, key: &str) -> anyhow::Result<bool> {
     }
 }
 
+fn drop_envelope(reply: &mut Value) {
+    if let Some(map) = reply.as_object_mut() {
+        map.remove("workspace");
+        map.remove("position");
+    }
+}
+
 async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
     let workspace = a["workspace"].as_str().context("missing workspace")?;
     let all_versions = flag(a, "all_versions")?;
-    // The order of a list (dependency_order.rs). Any other read refuses it.
     let order = joppa::dependency_order::from_args(a)?;
-    // count and group_by count the nodes of the list (src/node_counts.rs).
     let sent = a.as_object().into_iter().flatten();
     let sent = sent.filter(|(_, v)| !v.is_null()).map(|(k, _)| k.as_str());
     if let Some(aggregate) = joppa::node_counts::Aggregate::parse(a, sent)? {
@@ -92,7 +57,6 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         .context("invalid object revision")?;
     let asked = number(a, "limit")?.map(|n| n as usize);
     let limit = asked.map_or(rc::PAGE, |n| n.min(rc::PAGE));
-    // A list with fields takes up to 100 items; the 256 KB ceiling still holds.
     let list_limit = match fields {
         Some(_) => asked.map_or(rc::PAGE, |n| n.min(rc::FIELDS_PAGE)),
         None => limit,
@@ -126,11 +90,27 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
             all_versions,
         )
         .await?;
-        let reply = joppa::mcp_shapes::links(reply, a);
-        return Ok(rc::strip_reply(reply));
+        let raw_cursors: Vec<String> = reply["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|i| {
+                format!(
+                    "{}/{}/{}",
+                    i["direction"].as_str().unwrap_or(""),
+                    i["relation"].as_str().unwrap_or(""),
+                    i["address"].as_str().unwrap_or("")
+                )
+            })
+            .collect();
+        let mut reply = rc::strip_reply(joppa::mcp_shapes::links(reply, a));
+        drop_envelope(&mut reply);
+        if reply["address"] == json!(address) {
+            reply.as_object_mut().map(|m| m.remove("address"));
+        }
+        return Ok(pack_array(reply, "items", |i| raw_cursors[i].clone()));
     }
     anyhow::ensure!(a["work_filter"].is_null(), joppa::removed_ops::WORK_FILTER);
-    // The node filters: parent with depth, kind, status, owner, assignee and data.
     let filter = joppa::node_filter::NodeFilter::parse(a)?;
     let inbox =
         a["address"].is_null() && inbox_kind(pool, workspace, actor, filter.one_kind()).await?;
@@ -143,7 +123,7 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         && order.is_none()
         && filter.tiers.is_none();
     if plain {
-        return store::compact_list(
+        let mut reply = store::compact_list(
             pool,
             workspace,
             actor,
@@ -152,7 +132,15 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
             a["cursor"].as_str(),
             all_versions,
         )
-        .await;
+        .await?;
+        drop_envelope(&mut reply);
+        let addresses: Vec<String> = reply["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|i| i["address"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        return Ok(pack_array(reply, "items", |i| addresses[i].clone()));
     }
     let history = flag(a, "history")?;
     let scope = |address| store::ObjectScope {
@@ -161,8 +149,9 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         revision,
         history,
         limit: list_limit,
-        // The cursor of a history read pages the revision headers here.
-        cursor: a["cursor"].as_str().filter(|_| !history),
+        cursor: a["cursor"]
+            .as_str()
+            .filter(|_| !history && address.is_none()),
         note_status: a["note_status"].as_str(),
         related_to: a["related_to"].as_str(),
         data: fields.as_deref().is_some_and(rc::needs_data),
@@ -183,8 +172,24 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
     }
     let needs = rc::list_needs(fields.as_deref());
     let mut reply = store::read_objects_with(pool, workspace, actor, &scope(None), needs).await?;
-    // A list in address order gives the bare address of its last item as the cursor,
-    // as a plain list does, so one sweep may mix plain pages and pages with fields.
+    let position = reply["position"].as_i64().unwrap_or(0);
+    let ordered = order.is_some() || filter.tiers.is_some();
+    let offset = a["cursor"]
+        .as_str()
+        .and_then(|c| c.split_once(":@"))
+        .and_then(|(_, off)| off.parse::<usize>().ok())
+        .unwrap_or(0);
+    let meta: Vec<(String, bool)> = reply["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|i| {
+            (
+                i["address"].as_str().unwrap_or_default().to_owned(),
+                i["note_status"] == "processed",
+            )
+        })
+        .collect();
     if !inbox
         && let Some((p, address)) = reply["next_cursor"]
             .as_str()
@@ -199,7 +204,24 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         let data: Vec<&Value> = items.map(|item| &item["data"]).collect();
         check(fields, false, &data)?;
     }
-    Ok(rc::list(reply, fields.as_deref()))
+    let mut out = rc::list(reply, fields.as_deref());
+    if fields.is_some()
+        && let Some(items) = out["items"].as_array_mut()
+    {
+        items
+            .iter_mut()
+            .for_each(|i| *i = address::trim_list_item(std::mem::take(i)));
+    }
+    drop_envelope(&mut out);
+    Ok(pack_array(out, "items", |i| {
+        if ordered {
+            joppa::dependency_order::next_cursor(position, offset, i + 1)
+        } else if inbox {
+            format!("{position}:{}:{}", u8::from(meta[i].1), meta[i].0)
+        } else {
+            meta[i].0.clone()
+        }
+    }))
 }
 
 #[path = "protocol_reads_address.rs"]
@@ -207,8 +229,6 @@ mod address;
 #[path = "protocol_reads_members.rs"]
 mod members;
 
-/// Refuse an older text field, and a detail key on a list read that no returned document holds.
-/// A read by address (`detail`) takes the detail keys. Each other bare name reads its data field.
 fn check(fields: &[String], detail: bool, data: &[&Value]) -> anyhow::Result<()> {
     rc::check_fields(fields, |head| {
         (detail && rc::DETAIL_FIELDS.contains(&head))
@@ -217,16 +237,14 @@ fn check(fields: &[String], detail: bool, data: &[&Value]) -> anyhow::Result<()>
     })
 }
 
-/// An Inbox type lists unprocessed inputs first, so its list keeps the order of read_objects.
 async fn inbox_kind(
     pool: &Pool,
-    workspace: &str,
+    ws: &str,
     actor: &str,
     kind: Option<&str>,
 ) -> anyhow::Result<bool> {
-    let Some(kind) = kind else {
-        return Ok(false);
-    };
-    // The board projection gives the type, so a list read touches no tree schema revision.
-    store::inbox_type(pool, workspace, actor, kind).await
+    match kind {
+        Some(k) => store::inbox_type(pool, ws, actor, k).await,
+        None => Ok(false),
+    }
 }

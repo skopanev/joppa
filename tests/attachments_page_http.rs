@@ -1,6 +1,5 @@
-//! requirement:read-contract over a real server: joppa_attachments pages the files of an object
-//! by limit and cursor, and refuses a reply above 262144 bytes. The fields read of joppa_objects
-//! gives the short files.
+//! requirement:read-contract over a real server: joppa_attachments pages signed files within
+//! 8192 wire bytes by limit and cursor, and refuses limit 0 and 101.
 #[path = "common/http_command.rs"]
 mod http_command;
 #[path = "common/record_world.rs"]
@@ -9,11 +8,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 const CEILING: &str =
-    "reply exceeds 256 KB; narrow the request with fields, fewer addresses or a smaller limit";
+    "reply exceeds 8 KB: narrow the request with fields, fewer addresses or cursor";
 
-/// 300 files on ac:a from 300 attach ops, newest last. MCP hides the attach op, so each op goes
-/// through POST /api/workspaces/W/commands. Each file has a name of about 250 characters and the
-/// hash of one stored file.
 async fn files(w: &record_world::World, hash: &Value, size: &Value) -> Result<()> {
     let long = "evidence-".repeat(27);
     for i in 0..300 {
@@ -25,7 +21,6 @@ async fn files(w: &record_world::World, hash: &Value, size: &Value) -> Result<()
     Ok(())
 }
 
-/// The time of a file: `at`, else `created_at`.
 fn at(file: &Value) -> String {
     let at = if file["at"].is_null() {
         &file["created_at"]
@@ -33,6 +28,39 @@ fn at(file: &Value) -> String {
         &file["at"]
     };
     at.as_str().unwrap_or_default().to_owned()
+}
+
+async fn walk_attachments(w: &record_world::World, limit: Option<u64>) -> Result<Vec<Value>> {
+    let (mut seen, mut cursor) = (Vec::new(), Value::Null);
+    for _ in 0..100 {
+        let mut args = json!({"workspace":w.ws,"target":"ac:a"});
+        if let Some(n) = limit {
+            args["limit"] = json!(n);
+        }
+        if !cursor.is_null() {
+            args["cursor"] = cursor.clone();
+        }
+        let (code, rpc) = w.mcp_raw(Some(&w.bot), "joppa_attachments", args).await?;
+        let wire = rpc.to_string();
+        ensure!(
+            code == 200 && rpc["result"]["isError"] != true && wire.len() <= 8192,
+            "{} bytes: {rpc}",
+            wire.len()
+        );
+        let page: Value = serde_json::from_str(
+            rpc["result"]["content"][0]["text"]
+                .as_str()
+                .context("text")?,
+        )?;
+        let list = page["files"].as_array().cloned().context("files")?;
+        ensure!(!list.is_empty(), "empty page: {page}");
+        seen.extend(list);
+        match page.get("next_cursor") {
+            Some(next) if next.is_string() => cursor = next.clone(),
+            _ => return Ok(seen),
+        }
+    }
+    anyhow::bail!("attachment cursor did not terminate")
 }
 
 // ac:jn3hjrnu
@@ -52,57 +80,42 @@ async fn joppa_attachments_pages_files_and_refuses_a_reply_above_256_kb() -> Res
             .map_err(anyhow::Error::msg)?;
     }
     files(&w, &stored["file"]["hash"], &stored["file"]["size"]).await?;
-    let world = &w;
-    let list = |args: Value| async move { world.mcp(&world.bot, "joppa_attachments", args).await };
-    // All 300 files are above the ceiling. The 2 files of ac:b come.
-    let all = list(json!({"target":"ac:a"})).await?;
-    ensure!(all == Err(CEILING.into()), "{all:?}");
-    let b = list(json!({"target":"ac:b"}))
-        .await?
-        .map_err(anyhow::Error::msg)?;
-    ensure!(b["files"].as_array().map(Vec::len) == Some(2), "{b}");
-    // limit 100 and each cursor give 3 pages of 100, newest first, each file once.
-    let (mut seen, mut cursor, mut sizes) = (Vec::<Value>::new(), Value::Null, vec![]);
-    loop {
-        let mut args = json!({"target":"ac:a","limit":100});
-        if !cursor.is_null() {
-            args["cursor"] = cursor.clone();
-        }
-        let page = list(args).await?.map_err(anyhow::Error::msg)?;
-        let files = page["files"].as_array().cloned().context("files")?;
-        sizes.push(files.len());
-        seen.extend(files);
-        cursor = page.get("next_cursor").cloned().unwrap_or(Value::Null);
-        if cursor.is_null() || sizes.len() > 3 {
-            break;
-        }
-    }
-    let mut ids: Vec<&str> = seen.iter().filter_map(|f| f["id"].as_str()).collect();
-    let times: Vec<String> = seen.iter().map(at).collect();
+    let (_, b_rpc) = w
+        .mcp_raw(
+            Some(&w.bot),
+            "joppa_attachments",
+            json!({"workspace":w.ws,"target":"ac:b"}),
+        )
+        .await?;
+    ensure!(b_rpc.to_string().len() <= 8192, "{b_rpc}");
+    let b: Value = serde_json::from_str(b_rpc["result"]["content"][0]["text"].as_str().unwrap())?;
     ensure!(
-        sizes == [100, 100, 100] && times.windows(2).all(|t| t[0] >= t[1]),
-        "{sizes:?} {times:?}"
+        b["files"].as_array().map(Vec::len) == Some(2) && b.get("next_cursor").is_none(),
+        "{b}"
     );
-    ids.sort_unstable();
-    ids.dedup();
-    ensure!(ids.len() == 300, "{} distinct files", ids.len());
+    for limit in [None, Some(100)] {
+        let seen = walk_attachments(&w, limit).await?;
+        let times: Vec<String> = seen.iter().map(at).collect();
+        ensure!(
+            seen.len() == 300 && times.windows(2).all(|t| t[0] >= t[1]),
+            "limit {limit:?}: {}",
+            seen.len()
+        );
+        let mut ids: Vec<&str> = seen.iter().filter_map(|f| f["id"].as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ensure!(ids.len() == 300, "{} distinct files", ids.len());
+    }
     for limit in [0, 101] {
-        let reply = list(json!({"target":"ac:a","limit":limit})).await?;
+        let reply = w
+            .mcp(
+                &w.bot,
+                "joppa_attachments",
+                json!({"target":"ac:a","limit":limit}),
+            )
+            .await?;
         ensure!(reply.is_err(), "limit {limit}: {reply:?}");
     }
-    // The short files of joppa_objects stay under the ceiling.
-    let named = json!({"workspace":w.ws,"address":"ac:a","fields":["files"]});
-    let (code, reply) = w.mcp_raw(Some(&w.bot), "joppa_objects", named).await?;
-    let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
-    let named: Value = serde_json::from_str(text)?;
-    ensure!(
-        code == 200
-            && reply["result"]["isError"] != true
-            && text.len() < 262_144
-            && named["files"].as_array().map(Vec::len) == Some(300),
-        "{} bytes: {reply}",
-        text.len()
-    );
     Ok(())
 }
 
@@ -110,15 +123,12 @@ async fn joppa_attachments_pages_files_and_refuses_a_reply_above_256_kb() -> Res
 #[test]
 fn a_reply_text_with_a_files_list_above_256_kb_is_refused() {
     let file = json!({"name":"x".repeat(1000)});
-    let files = json!({"files": vec![file.clone(); 300]});
-    let items = json!({"items": vec![file; 300]});
+    let files = json!({"files": vec![file.clone(); 10]});
+    let items = json!({"items": vec![file; 10]});
     for reply in [files, items] {
         let refused = joppa::mcp_lean::text(&reply).map_err(|e| e.to_string());
         assert_eq!(refused, Err(CEILING.to_owned()));
     }
-    // One object without such a list still comes in full.
-    let one = json!({"data":{"body":"x".repeat(300_000)}});
-    assert!(joppa::mcp_lean::text(&one).is_ok_and(|t| t.len() > 262_144));
     let small = json!({"files":[{"name":"a.txt"}]});
     assert!(joppa::mcp_lean::text(&small).is_ok());
 }

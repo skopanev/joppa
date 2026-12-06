@@ -67,12 +67,30 @@ async fn initialize_gives_the_read_and_write_rules_in_at_most_3500_bytes() -> Re
         "no sentence names joppa_objects and a public item ID"
     );
     let section = async |name: &str| -> Result<String> {
-        let reply = w.mcp(&w.bot, "joppa_help", json!({"section":name})).await?;
-        let reply = reply.map_err(anyhow::Error::msg)?;
-        let text = reply[name]
-            .as_str()
-            .with_context(|| format!("{name}: {reply}"))?;
-        Ok(text.to_owned())
+        let (mut out, mut cursor) = (String::new(), Value::Null);
+        loop {
+            let mut args = json!({"section":name});
+            if !cursor.is_null() {
+                args["cursor"] = cursor.clone();
+            }
+            let (_, raw_rpc) = w.mcp_raw(Some(&w.bot), "joppa_help", args).await?;
+            ensure!(raw_rpc.to_string().len() <= 8192, "{name}: {raw_rpc}");
+            let page: Value = serde_json::from_str(
+                raw_rpc["result"]["content"][0]["text"]
+                    .as_str()
+                    .context("help text")?,
+            )?;
+            out.push_str(
+                page[name]
+                    .as_str()
+                    .with_context(|| format!("{name}: {page}"))?,
+            );
+            match page.get("next_cursor") {
+                Some(next) if next.is_string() => cursor = next.clone(),
+                _ => break,
+            }
+        }
+        Ok(out)
     };
     let writing = section("writing").await?;
     ensure!(
