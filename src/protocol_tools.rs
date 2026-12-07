@@ -1,81 +1,120 @@
-//! The tools of tools/list, each with its parameter schema. Each property has a short
-//! description. initialize gives the rules once, so the tool texts stay short.
-use super::schemas::{self, CURSOR, WORKSPACE, text};
+//! Compact MCP tool schemas for `tools/list`. Every agent turn re-sends loaded tool schemas,
+//! so descriptions stay minimal while `initialize` and `joppa_help` carry detailed rules.
+use super::schemas::{self, arr_type, bool_type, int_type, obj_type, str_type};
 use serde_json::{Value, json};
 
-/// The authoring rules of the text fields, once in the description of joppa_command.
-const AUTHORING_TEXT: &str = "Text fields: at most field_max_length (default 1024 chars). Over 1 kb: prefer attach as a file. Prefer English, ASD-STE100 in at least 80% of sentences. Reference objects as [Title](kind:id). Put links in relations and progress in note. See joppa_help section writing.";
-/// The form of a note id, in joppa_command and joppa_batch.
-const NOTE_ID: &str = "A note id has 1 to 120 ASCII letters, digits, \"-\", \"_\" or \".\".";
-/// The text of each request_id parameter.
-const REQUEST_ID: &str = "reuse only for an identical retry";
-
-/// Every tool of tools/list.
+/// Every tool of `tools/list`.
 pub(super) fn list() -> Vec<Value> {
-    let w = || text(WORKSPACE);
     let mut tools = vec![
         tool(
             "joppa_list",
-            "List your workspaces: items {id, title, hidden}. hidden: true hides it in web.",
-            json!({"cursor":text(CURSOR)}),
+            "List workspaces.",
+            json!({"cursor":str_type()}),
             json!([]),
         ),
         tool(
             "joppa_search",
-            "Find objects by words and meaning. A hit gives address, title and excerpt.",
+            "Search objects (help: search).",
             schemas::search(),
             json!(["query"]),
         ),
         tool(
             "joppa_tree",
-            "Read workspace schema: types, fields, filters, relations and test_results.",
-            json!({"workspace":w(),"revision":{"type":"integer","minimum":0,"description":"one schema revision"}}),
+            "Read workspace schema.",
+            json!({"workspace":str_type(),"revision":int_type()}),
             json!([]),
         ),
         tool(
             "joppa_objects",
-            "Read objects: a list page without address, or 1 to 100 objects by address.",
+            "Read objects (help: objects).",
             schemas::objects(),
             json!([]),
         ),
         tool(
             "joppa_record_results",
-            "Record test results by test:<id>, item ID or title. Full run needs unbound: []. unbound does not check under which criterion a test node stands.",
-            json!({"workspace":w(),"commit":text("lowercase git sha"),"results":{"type":"array","minItems":1,"description":"[{test, status, ...fields}]","items":{"type":"object","properties":{"test":text("test:<id>, a public item ID or a title"),"status":text("a test_results status of joppa_tree")},"required":["test","status"]}},"dry_run":{"type":"boolean","description":"check and bind, save nothing"}}),
+            "Record test results (full run: unbound []).",
+            json!({
+                "workspace":str_type(),
+                "commit":str_type(),
+                "dry_run":bool_type(),
+                "results":{
+                    "type":"array",
+                    "minItems":1,
+                    "items":{
+                        "type":"object",
+                        "properties":{"test":str_type(),"status":str_type()},
+                        "required":["test","status"]
+                    }
+                }
+            }),
             json!(["results"]),
         ),
         tool(
             "joppa_history",
-            "Read workspace History entries, open until marked processed.",
-            json!({"workspace":w(),"limit":{"type":"integer","minimum":1,"maximum":100,"description":"default 25"},"cursor":text(CURSOR),"order":{"type":"string","enum":["oldest","newest"],"description":"default oldest"},"after":{"type":"integer","minimum":0,"description":"after this position"},"open":{"type":"boolean","description":"only open entries"},"by_alias":text("agent alias"),"op":text("operation"),"kind":text("object type"),"target":text("object address"),"under":text("subtree address")}),
+            "Read History entries.",
+            json!({
+                "workspace":str_type(),
+                "limit":{"type":"integer","minimum":1,"maximum":100},
+                "cursor":str_type(),
+                "order":{"type":"string","enum":["oldest","newest"]},
+                "after":int_type(),
+                "open":bool_type(),
+                "by_alias":str_type(),
+                "op":str_type(),
+                "kind":str_type(),
+                "target":str_type(),
+                "under":str_type()
+            }),
             json!([]),
         ),
         tool(
             "joppa_history_mark",
-            "Mark open History entries processed.",
-            json!({"workspace":w(),"position":{"type":"integer","minimum":1,"description":"History position"},"positions":{"type":"array","description":"1 to 25 positions"},"reason":text("short reason"),"nodes":{"type":"array","maxItems":15,"items":{"type":"string"},"description":"nodes that the work changed"}}),
+            "Mark History entries processed.",
+            json!({
+                "workspace":str_type(),
+                "position":int_type(),
+                "positions":arr_type(),
+                "reason":str_type(),
+                "nodes":{"type":"array","maxItems":15,"items":str_type()}
+            }),
             json!(["reason"]),
         ),
         tool(
             "joppa_command",
-            &format!(
-                "Append one operation (see joppa_help with op). Send the read revision and changed data fields only. Use relations on save_object for links, and note for comments. {NOTE_ID} {AUTHORING_TEXT}"
-            ),
-            json!({"workspace":w(),"request_id":text(REQUEST_ID),"command":command_schema()}),
+            "Run one write op (help: op or writing).",
+            json!({"workspace":str_type(),"request_id":str_type(),"command":command_schema()}),
             json!(["request_id", "command"]),
         ),
         tool(
             "joppa_batch",
-            &format!(
-                "Append up to 100 operations atomically, by the rules of joppa_command. A later command names an earlier result as {{\"$ref\":\"label/id\"}} or {{\"$ref\":\"label/address\"}}. {NOTE_ID}"
-            ),
-            json!({"workspace":w(),"request_id":text(REQUEST_ID),"defaults":{"type":"object","description":"fields for each save_object that omits them"},"operations":{"type":"array","minItems":1,"maxItems":100,"description":"the operations in order","items":{"type":"object","properties":{"ref":text("label of this result"),"command":{"type":"object","description":"One operation object, by the rules of joppa_command.command."}},"required":["command"],"additionalProperties":false}}}),
+            "Run 1-100 ops atomically ($ref: label/id|address|saved_revision).",
+            json!({
+                "workspace":str_type(),
+                "request_id":str_type(),
+                "defaults":{"type":"object","description":"save_object defaults without op"},
+                "operations":{
+                    "type":"array",
+                    "minItems":1,
+                    "maxItems":100,
+                    "items":{
+                        "type":"object",
+                        "properties":{"ref":str_type(),"command":obj_type()},
+                        "required":["command"],
+                        "additionalProperties":false
+                    }
+                }
+            }),
             json!(["request_id", "operations"]),
         ),
         tool(
             "joppa_help",
-            "Read operation shapes and rules, or table of contents.",
-            json!({"workspace":text("workspace key or alias, for examples"),"section":{"type":"string","enum":["operations","writing","objects","search","process","examples"],"description":"one section"},"op":text("one operation"),"kind":text("one type")}),
+            "Read help section, op shape, or type examples (empty: TOC).",
+            json!({
+                "workspace":str_type(),
+                "section":{"type":"string","enum":["operations","writing","objects","search","process","examples"]},
+                "op":str_type(),
+                "kind":str_type()
+            }),
             json!([]),
         ),
     ];
@@ -83,28 +122,23 @@ pub(super) fn list() -> Vec<Value> {
     tools
 }
 
-/// One tool. Every tool takes `alias` and `contract_revision`.
+/// Build one tool entry with optional `alias` and `contract_revision`.
 pub(crate) fn tool(name: &str, description: &str, mut properties: Value, required: Value) -> Value {
-    properties["alias"] = text("your agent name");
-    properties["contract_revision"] =
-        json!({"type":"integer","minimum":1,"description":"reply contract"});
+    properties["alias"] = str_type();
+    properties["contract_revision"] = int_type();
     json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }
 
-/// The command of joppa_command: the fields that help does not repeat for each operation.
 fn command_schema() -> Value {
-    let rules = || json!({"description":"by the text rules above"});
     let ops: Vec<&str> = joppa::commands::mcp_operations().map(|o| o.name).collect();
     json!({
         "type":"object",
-        "description":"Fields by op. An object field takes an address or a public item ID.",
         "properties":{
-            "op":{"type":"string","enum":ops,"description":"joppa_help with op gives its fields"},
-            "revision":{"description":"the revision you read; 0 creates"},
-            "relations":{"type":"object","description":"save_object: key -> {edges: [{to}]}; null removes a key"},
-            "clean":{"type":"boolean","description":"true replaces data whole"},
-            "data":{"type":"object","description":"save_object: title, body, owner and typed fields. data.owner: the member ID of a human owner, required on every save"},
-            "text":rules(), "reason":rules(), "value":rules()
+            "op":{"type":"string","enum":ops},
+            "revision":{"description":"0 creates"},
+            "relations":{"type":"object","description":"{key:{edges:[{to}]}}"},
+            "clean":bool_type(),
+            "data":{"type":"object","description":"title, body, owner (human ID, required), typed fields"}
         }
     })
 }

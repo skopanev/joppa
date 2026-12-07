@@ -60,6 +60,7 @@ Keep each object text to its own contract. Do not add other data to it.
    - Do not paste lists of Tasks, tickets or addresses into `body`.
 2. Add findings, progress and supplements as comments, never as object text.
    - Send `{"op": "note", "target": "<kind>:<id>", "id": "<unique id>", "text": "..."}`.
+   - A note id has 1 to 120 ASCII letters, digits, `"-"`, `"_"` or `"."`.
    - A comment keeps its author and time. It adds no object revision and does not reset tests.
    - The field limit of a type (`field_max_length`, default 1024 characters) does not apply to a comment. Over 1 kb: prefer attach as a file.
    - Do not rewrite or extend `body` with these texts.
@@ -106,7 +107,8 @@ The title states the scenario with concrete numbers and no code. The schema give
 fields, such as `body`, `case` and `command`. A record names the test by `test:<id>`, which binds
 that one test node. A title binds every present test node with that title.
 No criterion, no test: every test in the repository has a present test node, and a full-run record of
-`joppa_record_results` gives `"unbound": []` before a merge. See [what green means](green.md)
+`joppa_record_results` gives `"unbound": []` before a merge. `unbound` does not check under which
+criterion a test node stands. See [what green means](green.md)
 for the fields, the Test-5 checklist, the tones and the rollup.
 
 `joppa_record_results` with `dry_run: true` checks the record and binds its tests, and saves
@@ -225,3 +227,28 @@ headers. `address` also takes a copied public item ID, such as `joppa-R-DP6KXM62
 Open an object in the board with `/?workspace=WORKSPACE&object=ADDRESS`. Add `revision=N`
 to read one saved revision. Open a flow with `/?workspace=WORKSPACE&view=flow&relation=KEY`,
 and add `&node=ADDRESS` (an address or a public item ID) to pick one node in that flow.
+
+## MCP parameters
+
+- Common parameters on every tool: `alias` names the calling agent under a shared account, and
+  `contract_revision` (`1` or `2`, default `2`) pins the reply contract.
+- `joppa_objects` reads and filters: `address` takes 1 to 100 comma-separated addresses or public
+  item IDs. `parent` takes an address, a list of addresses, or `*` for every level, with `depth`
+  1 to 100. `limit` is 1 to 25, or 1 to 100 with `fields`. `fields` selects keys on both lists
+  and address reads (`title`, `revision`, `body`, `status`, `children`, `relations`, `comments`,
+  `files`, `child_counts`, `references`, `parent_changed`, `blocked`, `dependents`, `archived`,
+  `current_revision`, `historical` or a `data` field).
+- `joppa_objects` filters: `kind`, `status` (`red`, `purple`, `yellow`, `orange`, `blue`,
+  `green`, where `purple` keeps archived nodes), `owner`, `assignee` (`""` for unassigned),
+  `data`, `not_data`, `data_any`, `data_all`, `data_none`, `changed` (`{field, gt|gte|lt|lte}`),
+  `empty`, `filled`, `has_tests`, `comment_prefix`, `blocked`, `note_status` (`unprocessed` or
+  `processed`), `related_to`, `relations_of` (with `direction` `outgoing` or `incoming` and
+  `relation`), `in_relation`, `count`, `group_by` (1 to 3 keys), `order` (`dependents desc,priority,age`),
+  `tiers` (1 to 10 filter maps), `all_versions`, `revision`, `history` and `comments_cursor`.
+- `joppa_attach` attaches a 1-byte to 50-MiB file via one of `content` (UTF-8), `content_base64`,
+  `url` (HTTPS GET) or `upload: true` (15-minute PUT URL), with optional `check_result` (`pass`
+  or `fail`) and `valid_until` (`YYYY-MM-DD` UTC). `joppa_attachments` lists current files (and
+  files detached in the last 14 days when `removed: true`) with 15-minute download URLs.
+- `joppa_history` filters History by `limit` (1 to 100, default 25), `order` (`oldest` or
+  `newest`), `after`, `open`, `by_alias`, `op`, `kind`, `target` and `under`. `joppa_history_mark`
+  marks `position` or 1 to 25 `positions` processed with `reason` and up to 15 changed `nodes`.

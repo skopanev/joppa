@@ -1,7 +1,6 @@
-//! requirement:mcp-tools over a real server: tools/list gives the writing rules once, short
-//! text field descriptions, no page or file-size hint in each tool, a reply of at most 13500
-//! bytes, a short description on each property with one alias text, and a short command schema
-//! of joppa_batch. initialize gives the page hint.
+//! requirement:mcp-tools over a real server: tools/list keeps every parameter and type in at
+//! most 7600 bytes total with joppa_objects under 1500 chars, while initialize and joppa_help
+//! carry the writing, paging, file-size and parameter explanations.
 #[path = "common/record_world.rs"]
 mod record_world;
 use anyhow::{Context, Result, ensure};
@@ -65,26 +64,27 @@ async fn tools_list_gives_the_writing_rules_once_and_short_text_field_descriptio
     let w = record_world::world(&[]).await?;
     let body = raw(&w, "tools/list").await?;
     let rules = "in at least 80% of sentences";
-    let count = body.matches(rules).count();
-    ensure!(count == 1, "{rules:?} occurs {count} times in tools/list");
+    ensure!(
+        !body.contains(rules),
+        "writing rules repeated in tools/list: {body}"
+    );
     let tools = tools(&body)?;
     let command = tool(&tools, "joppa_command")?;
     let description = command["description"].as_str().unwrap_or_default();
     ensure!(
-        description.contains(rules),
-        "the description of joppa_command does not hold {rules:?}: {description}"
+        description.contains("writing"),
+        "joppa_command does not point to section writing: {description}"
     );
-    let properties = &command["inputSchema"]["properties"]["command"]["properties"];
-    for field in ["text", "reason", "value"] {
-        let text = properties[field]["description"]
+    let help = w
+        .mcp(&w.bot, "joppa_help", json!({"section":"writing"}))
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        help["writing"]
             .as_str()
-            .with_context(|| format!("{field} has no description: {properties}"))?;
-        let length = text.chars().count();
-        ensure!(
-            length <= 80,
-            "the description of {field} has {length} characters, more than 80: {text}"
-        );
-    }
+            .is_some_and(|w| w.contains("At least 80% of the sentences")),
+        "joppa_help section writing lacks 80% ASD-STE100 rule"
+    );
     Ok(())
 }
 
@@ -96,8 +96,7 @@ async fn the_page_and_file_size_hints_are_in_initialize_and_not_in_each_tool() -
     let w = record_world::world(&[]).await?;
     let body = raw(&w, "tools/list").await?;
     let hint = "Over 1 kb: prefer attach as a file";
-    let count = body.matches(hint).count();
-    ensure!(count <= 1, "{hint:?} occurs {count} times in tools/list");
+    ensure!(!body.contains(hint), "{hint:?} leaked into tools/list");
     let tools = tools(&body)?;
     for tool in &tools {
         let text = tool["description"].as_str().unwrap_or_default();
@@ -107,25 +106,15 @@ async fn the_page_and_file_size_hints_are_in_initialize_and_not_in_each_tool() -
             tool["name"]
         );
     }
-    let page = "next_cursor of the previous page";
-    ensure!(
-        body.contains(page),
-        "no parameter description holds {page:?}"
-    );
     for name in ["joppa_objects", "joppa_search"] {
         let cursor = &tool(&tools, name)?["inputSchema"]["properties"]["cursor"];
-        ensure!(
-            cursor["description"]
-                .as_str()
-                .is_some_and(|d| d.contains(page)),
-            "{name}.cursor: {cursor}"
-        );
+        ensure!(cursor["type"] == "string", "{name}.cursor: {cursor}");
     }
     let init: Value = serde_json::from_str(&raw(&w, "initialize").await?)?;
     let instructions = init["result"]["instructions"].as_str().unwrap_or_default();
     ensure!(
-        instructions.contains("next_cursor"),
-        "the initialize instructions do not hold next_cursor"
+        instructions.contains("next_cursor") && instructions.contains(hint),
+        "initialize instructions lack next_cursor or file-size hint"
     );
     Ok(())
 }
@@ -135,29 +124,35 @@ async fn the_page_and_file_size_hints_are_in_initialize_and_not_in_each_tool() -
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn tools_list_is_at_most_13500_bytes() -> Result<()> {
-    const LIMIT: usize = 14600;
+    const LIMIT: usize = 7600;
+    const OBJECTS_LIMIT: usize = 1500;
     let w = record_world::world(&[]).await?;
     let body = raw(&w, "tools/list").await?;
     let bytes = body.len();
     ensure!(
         bytes <= LIMIT,
-        "tools/list has {bytes} bytes; before stage 2 it had 19603, the limit is {LIMIT}"
+        "tools/list has {bytes} bytes, above the {LIMIT}-byte budget"
     );
-    // Each tool schema keeps its JSON Schema types, additionalProperties false and a
-    // description on each property.
-    for tool in tools(&body)? {
+    let listed = tools(&body)?;
+    let obj = tool(&listed, "joppa_objects")?;
+    let obj_chars = obj.to_string().chars().count();
+    ensure!(
+        obj_chars < OBJECTS_LIMIT,
+        "joppa_objects has {obj_chars} chars, not under {OBJECTS_LIMIT}"
+    );
+    let obj_props = &obj["inputSchema"]["properties"];
+    ensure!(obj_props["note_status"]["enum"] == json!(["unprocessed", "processed"]));
+    ensure!(obj_props["direction"]["enum"] == json!(["outgoing", "incoming"]));
+    for tool in listed {
         let (name, schema) = (&tool["name"], &tool["inputSchema"]);
         ensure!(
             schema["type"] == "object" && schema["additionalProperties"] == false,
             "{name}: {schema}"
         );
         for (key, property) in schema["properties"].as_object().into_iter().flatten() {
-            let described = property["description"]
-                .as_str()
-                .is_some_and(|d| !d.trim().is_empty());
             ensure!(
-                property.get("type").is_some() && described,
-                "{name}.{key}: {property}"
+                property.get("type").is_some(),
+                "{name}.{key} missing type: {property}"
             );
         }
     }
@@ -171,20 +166,19 @@ async fn each_property_has_a_short_description_and_alias_has_one_text() -> Resul
     let w = record_world::world(&[]).await?;
     let body = raw(&w, "tools/list").await?;
     let alias = "Optional. Your agent name under this account";
-    let count = body.matches(alias).count();
-    ensure!(count <= 1, "{alias:?} occurs {count} times in tools/list");
+    ensure!(!body.contains(alias), "{alias:?} leaked into tools/list");
     let tools = tools(&body)?;
     for tool in &tools {
         let name = tool["name"].as_str().unwrap_or_default();
         let properties = tool["inputSchema"]["properties"].as_object();
         for (key, property) in properties.into_iter().flatten() {
-            let text = property["description"].as_str().unwrap_or_default();
-            ensure!(!text.trim().is_empty(), "{name}.{key} has no description");
-            let length = text.chars().count();
-            ensure!(
-                key != "alias" || length <= 40,
-                "{name}.alias has {length} characters: {text}"
-            );
+            if let Some(text) = property.get("description").and_then(Value::as_str) {
+                let len = text.chars().count();
+                ensure!(
+                    !text.trim().is_empty() && len <= 80,
+                    "{name}.{key} bad description ({len} chars): {text}"
+                );
+            }
         }
         let description = tool["description"].as_str().unwrap_or_default();
         ensure!(
@@ -192,13 +186,12 @@ async fn each_property_has_a_short_description_and_alias_has_one_text() -> Resul
             "{name}: {description}"
         );
     }
-    // fields works on a list and on an address read.
     let objects = tool(&tools, "joppa_objects")?;
     let fields = objects["inputSchema"]["properties"]["fields"]["description"]
         .as_str()
         .unwrap_or_default();
     ensure!(
-        fields.contains("list") && fields.contains("address"),
+        fields.contains("title") && fields.contains("revision"),
         "joppa_objects.fields: {fields}"
     );
     let section = &tool(&tools, "joppa_help")?["inputSchema"]["properties"]["section"];
@@ -222,8 +215,10 @@ async fn joppa_batch_stays_listed_with_a_short_command_schema_and_saves_two_obje
     let batch = tool(&tools, "joppa_batch")?;
     let command =
         &batch["inputSchema"]["properties"]["operations"]["items"]["properties"]["command"];
-    let expected = json!({"type":"object","description":"One operation object, by the rules of joppa_command.command."});
-    ensure!(*command == expected, "the batch command schema: {command}");
+    ensure!(
+        *command == json!({"type":"object"}),
+        "the batch command schema: {command}"
+    );
     let mut refs = vec![];
     for tool in &tools {
         let name = tool["name"].as_str().unwrap_or_default();

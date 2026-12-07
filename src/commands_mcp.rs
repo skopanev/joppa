@@ -118,6 +118,13 @@ pub const OPTIONAL_FIELDS: &[(&str, &[(&str, &str)])] = &[
             ),
         ],
     ),
+    (
+        "note",
+        &[(
+            "reply_to",
+            "optional comment id. A note id has 1 to 120 ASCII letters, digits, \"-\", \"_\" or \".\"",
+        )],
+    ),
 ];
 
 #[cfg(test)]

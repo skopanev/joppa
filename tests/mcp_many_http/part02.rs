@@ -71,11 +71,9 @@ async fn fields_name_the_keys_of_an_object_read_by_its_address() -> Result<()> {
     for (name, count) in [("joppa_objects", 38), ("joppa_search", 22)] {
         let tool = all.iter().find(|t| t["name"] == name);
         let properties = tool.map(|t| &t["inputSchema"]["properties"]);
-        let described = properties.and_then(Value::as_object).is_some_and(|p| {
-            p.len() == count
-                && p.values()
-                    .all(|v| v["description"].as_str().is_some_and(|d| !d.is_empty()))
-        });
+        let described = properties
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.len() == count && p.values().all(|v| v.get("type").is_some()));
         ensure!(described, "{name}: {properties:?}");
     }
     // A list gives the full body, also above 300 characters.

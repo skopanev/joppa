@@ -46,8 +46,8 @@ async fn p1_8_record_results_dry_run_binds_without_saving_and_live_run_records()
         head(&w).await? == before_pos && counts().await? == before_counts,
         "dry_run mutated database"
     );
-    let ac_before = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"ac:a"})).await?;
-    ensure!(ac_before["status"] != "green" && ac_before["status"] != "red", "{ac_before}");
+    let ac_before = w.object("ac:a").await?;
+    ensure!(ac_before["status"]["tone"] != "green" && ac_before["status"]["tone"] != "red", "{ac_before}");
 
     // Noticesuite::t2 failed in dry_run on commit abc1234, yet a live pass on abc1234 turns green!
     let live = mcp_ok(
@@ -64,7 +64,7 @@ async fn p1_8_record_results_dry_run_binds_without_saving_and_live_run_records()
     )
     .await?;
     ensure!(live["unbound"] == json!([]), "{live}");
-    let ac_after = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"ac:a"})).await?;
+    let ac_after = w.object("ac:a").await?;
     ensure!(ac_after["status"]["tone"] == "green", "{ac_after}");
     Ok(())
 }

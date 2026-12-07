@@ -61,13 +61,8 @@ async fn joppa_objects_takes_a_limit_up_to_100_with_fields() -> Result<()> {
         })
     };
     let objects = limit("joppa_objects");
-    let text = objects["description"].as_str().unwrap_or_default();
     ensure!(
-        objects["minimum"] == 1
-            && objects["maximum"] == 100
-            && text.contains("25")
-            && text.contains("100")
-            && text.contains("fields"),
+        objects["minimum"] == 1 && objects["maximum"] == 100,
         "joppa_objects: {objects}"
     );
     // joppa_timeline is removed, so tools/list may not name it. joppa_history takes up to 100.

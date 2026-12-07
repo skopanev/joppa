@@ -195,8 +195,8 @@ async fn the_write_schema_names_data_owner_and_a_save_without_it_is_refused() ->
         .map(|t| t["inputSchema"].to_string())
         .unwrap_or_default();
     ensure!(
-        schema.contains("data.owner: the member ID of a human owner, required on every save"),
-        "the schema of joppa_command does not name data.owner"
+        schema.contains("owner (human ID, required)"),
+        "the schema of joppa_command does not name owner: {schema}"
     );
     let save = json!({"op":"save_object","kind":"requirement","id":"nobody","revision":0,
         "parent":null,"data":{"title":"No owner","body":"A rule"},"reason":"Create"});
@@ -223,24 +223,23 @@ async fn the_write_tools_name_the_note_id_form_and_the_scope_of_unbound() -> Res
         .await?
         .json()
         .await?;
-    let text = |name: &str| {
-        let tools = reply["result"]["tools"].as_array();
-        let tool = tools.and_then(|t| t.iter().find(|t| t["name"] == name));
-        tool.map(|t| t["description"].as_str().unwrap_or_default().to_owned())
-            .unwrap_or_default()
-    };
+    let rec = reply["result"]["tools"]
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["name"] == "joppa_record_results"));
+    ensure!(rec.is_some_and(|t| t["description"].to_string().contains("unbound")));
+    let note_help = ok(
+        w.mcp(&w.bot, "joppa_help", json!({"op":"note"})).await?,
+        "note",
+    )?;
+    let obj_help = ok(
+        w.mcp(&w.bot, "joppa_help", json!({"section":"objects"}))
+            .await?,
+        "obj",
+    )?;
     let form = r#"A note id has 1 to 120 ASCII letters, digits, "-", "_" or ".""#;
-    for name in ["joppa_command", "joppa_batch"] {
-        ensure!(
-            text(name).contains(form),
-            "{name} does not name the note id form"
-        );
-    }
-    ensure!(
-        text("joppa_record_results")
-            .contains("unbound does not check under which criterion a test node stands"),
-        "joppa_record_results does not name the scope of unbound"
-    );
+    let reply_to = note_help["operations"]["note"]["optional"]["reply_to"].as_str();
+    ensure!(reply_to.is_some_and(|s| s.contains(form)), "{note_help}");
+    ensure!(obj_help.to_string().contains("does not check under which"));
     let note = json!({"op":"note","target":"ac:a","id":"a b","text":"Finding"});
     let refused = w.command(&w.bot, note).await?;
     ensure!(refused == Err("invalid id: a b".into()), "{refused:?}");

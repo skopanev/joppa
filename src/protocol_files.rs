@@ -9,28 +9,36 @@ use serde_json::{Value, json};
 pub(crate) mod put;
 
 pub fn tools() -> [Value; 2] {
-    use super::schemas::{CURSOR, WORKSPACE, text};
+    use super::schemas::{bool_type, str_type};
     [
         super::tool(
             "joppa_attach",
-            "Attach a file of 1 byte to 50 MiB to an object. Send exactly one of content, content_base64, url or upload. The reply gives a download url, valid 15 minutes.",
-            json!({"workspace":text(WORKSPACE),"target":text("object address"),"filename":text("file name"),
-                "content_type":text("default: from url, else binary"),
-                "content":text("UTF-8 text"),"content_base64":text("the bytes in base64"),
-                "url":text("public HTTPS address to GET"),
-                "upload":{"type":"boolean","description":"true: PUT the bytes to upload_url in 15 min"},
-                "request_id":text("reuse only for an identical retry"),
-                "check_result":{"type":"string","enum":["pass","fail"],"description":"a manual check of a criterion"},
-                "valid_until":text("YYYY-MM-DD (UTC): the end of a pass")}),
+            "Attach file (<=50 MiB) via content, content_base64, url, or upload:true.",
+            json!({
+                "workspace":str_type(),
+                "target":str_type(),
+                "filename":str_type(),
+                "content_type":str_type(),
+                "content":str_type(),
+                "content_base64":str_type(),
+                "url":str_type(),
+                "upload":bool_type(),
+                "request_id":str_type(),
+                "check_result":{"type":"string","enum":["pass","fail"]},
+                "valid_until":{"type":"string","description":"YYYY-MM-DD"}
+            }),
             json!(["target", "filename"]),
         ),
         super::tool(
             "joppa_attachments",
-            "List the files of an object, newest first, with a download url, valid 15 minutes.",
-            json!({"workspace":text(WORKSPACE),"target":text("object address"),
-                "removed":{"type":"boolean","description":"also detached in 14 days"},
-                "limit":{"type":"integer","minimum":1,"maximum":100,"description":"without it, all files"},
-                "cursor":text(CURSOR)}),
+            "List object files with download URLs.",
+            json!({
+                "workspace":str_type(),
+                "target":str_type(),
+                "removed":bool_type(),
+                "limit":{"type":"integer","minimum":1,"maximum":100},
+                "cursor":str_type()
+            }),
             json!(["target"]),
         ),
     ]

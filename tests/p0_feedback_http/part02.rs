@@ -72,7 +72,7 @@ async fn p0_4_contract_hash_backfill_archived_and_refusals() -> Result<()> {
     let d_hash = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"domain:d","fields":["contract_hash"]})).await?["contract_hash"].clone();
 
     w.command(&w.owner, json!({"op":"archive_object","target":"capability:leaf","revision":1,"reason":"Archive leaf"})).await?.map_err(anyhow::Error::msg)?;
-    let archived = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"capability:leaf","fields":["contract_hash"]})).await?;
+    let archived = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"capability:leaf","all_versions":true,"fields":["contract_hash"]})).await?;
     ensure!(archived["contract_hash"].is_null(), "archived leaf: {archived}");
 
     let bad_save = save(&w, json!({"op":"save_object","kind":"domain","id":"d","revision":1,"data":{"contract_hash":"abc"},"reason":"Bad field"})).await?;

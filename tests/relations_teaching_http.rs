@@ -65,7 +65,7 @@ async fn help_the_tools_the_instructions_and_the_guide_teach_relations() -> Resu
     let w = relations_world::world(&[]).await?;
     let tools = rpc(&w, "tools/list").await?;
     let text = tools.to_string();
-    for word in ["relations", "put_relations", "relations_of"] {
+    for word in ["relations", "relations_of"] {
         ensure!(text.contains(word), "tools/list does not name {word}");
     }
     let tool = |name: &str| {

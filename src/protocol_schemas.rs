@@ -1,103 +1,104 @@
-//! The parameters of the MCP read tools, each with a short description, so that an agent
-//! sees every option in the parameter schema.
+//! Compact parameter schemas for MCP read tools. Detailed filter and field guidance lives in
+//! `joppa_help` (`section: "objects"` and `section: "search"`).
 use serde_json::{Value, json};
 
-/// A string parameter with its description.
-pub(super) fn text(description: &str) -> Value {
-    json!({"type":"string","description":description})
+pub(super) fn str_type() -> Value {
+    json!({"type":"string"})
 }
 
-/// The text of each cursor parameter.
-pub(super) const CURSOR: &str = "next_cursor of the previous page";
-/// The text of each workspace parameter.
-pub(super) const WORKSPACE: &str = "workspace key or alias";
-/// The status tones of the status filter.
-const TONES: &str = "tone or list: red, purple, yellow, orange, blue, green";
-
-fn one_or_list(description: &str) -> Value {
-    json!({"type":["string","array"],"items":{"type":"string"},"description":description})
+pub(super) fn int_type() -> Value {
+    json!({"type":"integer"})
 }
 
-/// The node filters that joppa_objects and joppa_search take in the same form
-/// (src/node_filter.rs). All filters must match. joppa_objects describes them, and joppa_search
-/// names joppa_objects, so the texts come once.
-fn node_filters(mut schema: Value, full: bool) -> Value {
+pub(super) fn bool_type() -> Value {
+    json!({"type":"boolean"})
+}
+
+pub(super) fn arr_type() -> Value {
+    json!({"type":"array"})
+}
+
+pub(super) fn obj_type() -> Value {
+    json!({"type":"object"})
+}
+
+fn str_or_arr() -> Value {
+    json!({"type":["string","array"]})
+}
+
+/// Shared node filters accepted by `joppa_objects` and `joppa_search` (`src/node_filter.rs`).
+fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
+    let status = if with_status_tones {
+        json!({"type":["string","array"],"description":"red|purple|yellow|orange|blue|green"})
+    } else {
+        str_or_arr()
+    };
     let filters = json!({
-        "parent": one_or_list("address, item ID or list: children, or * for all"),
-        "depth": {"type":"integer","minimum":1,"maximum":100,"description":"levels below parent"},
-        "kind": one_or_list("type name or list"),
-        "status": one_or_list(&format!("{TONES} (purple keeps archived nodes)")),
-        "owner": one_or_list("member ID or list in data.owner"),
-        "assignee": one_or_list("member ID, alias, \"\" or list"),
-        "data": {"type":"object","description":"data it contains, e.g. {\"stage\":\"done\"}"},
-        "data_any": {"type":"object","description":"{field or a.b: value or list}: any"},
-        "data_all": {"type":"object","description":"as data_any: all"},
-        "data_none": {"type":"object","description":"as data_any: none"},
-        "changed": {"type":"object","description":"{field, gt|gte|lt|lte: time}"},
-        "empty": {"type":"array","description":"fields with no value"},
-        "filled": {"type":"array","description":"fields with a value"},
+        "parent": str_or_arr(),
+        "depth": int_type(),
+        "kind": str_or_arr(),
+        "status": status,
+        "owner": str_or_arr(),
+        "assignee": str_or_arr(),
+        "data": obj_type(),
+        "data_any": obj_type(),
+        "data_all": obj_type(),
+        "data_none": obj_type(),
+        "changed": obj_type(),
+        "empty": arr_type(),
+        "filled": arr_type(),
     });
     for (name, value) in filters.as_object().into_iter().flatten() {
-        // The search repeats the texts of status and assignee: they name values to send.
-        schema[name] = if full || name == "status" || name == "assignee" {
-            value.clone()
-        } else {
-            json!({"type":value["type"],"description":"as joppa_objects"})
-        };
-    }
-    if !full {
-        schema["status"]["description"] = json!(TONES);
+        schema[name] = value.clone();
     }
     schema
 }
 
-/// The parameters of joppa_objects, each with a short description.
+/// Parameters of `joppa_objects` (kept under 1500 JSON chars total).
 pub(super) fn objects() -> Value {
     node_filters(
         json!({
-            "workspace": text("key or alias, optional with item ID"),
-            "address": text("1 to 100 addresses or item IDs, comma-separated"),
-            "fields": {"type":"array","items":{"type":"string"},
-                "description":"on a list and on an address read: title, revision, body, status, children, relations, comments, files, child_counts, references, parent_changed, blocked, dependents or a data name"},
-            "limit": {"type":"integer","minimum":1,"maximum":100,
-                "description":"1 to 25, or 1 to 100 with fields"},
-            "cursor": text(CURSOR),
-            "revision": {"type":"integer","minimum":1,"description":"one revision of address"},
-            "history": {"type":"boolean","description":"revision headers"},
-            "comments_cursor": text("comment next_cursor"),
-            "note_status": {"type":"string","enum":["unprocessed","processed"],"description":"Inbox state"},
-            "related_to": text("address: linked objects"),
-            "relations_of": text("address: its edges"),
-            "direction": {"type":"string","enum":["outgoing","incoming"],"description":"with relations_of"},
-            "relation": text("with relations_of"),
-            "in_relation": text("relation key: nodes"),
-            "count": {"type":"boolean","description":"true: only {total}"},
-            "group_by": {"type":"array","description":"1 to 3 of kind, status, owner, assignee, <field>"},
-            "not_data": {"type":"object","description":"data it lacks"},
-            "has_tests": {"type":"boolean","description":"has test nodes"},
-            "comment_prefix": text("active comment ID prefix"),
-            "blocked": {"type":"boolean","description":"waits on open work"},
-            "order": one_or_list("dependents desc,priority,age"),
-            "tiers": {"type":"array","description":"1 to 10 filters, first match first"},
-            "all_versions": {"type":"boolean","description":"archived too"},
+            "workspace": str_type(),
+            "address": str_type(),
+            "fields": {"type":"array","description":"title,revision,body,status,relations"},
+            "limit": {"type":"integer","minimum":1,"maximum":100},
+            "cursor": str_type(),
+            "revision": int_type(),
+            "history": bool_type(),
+            "comments_cursor": str_type(),
+            "note_status": {"type":"string","enum":["unprocessed","processed"]},
+            "related_to": str_type(),
+            "relations_of": str_type(),
+            "direction": {"type":"string","enum":["outgoing","incoming"]},
+            "relation": str_type(),
+            "in_relation": str_type(),
+            "count": bool_type(),
+            "group_by": arr_type(),
+            "not_data": obj_type(),
+            "has_tests": bool_type(),
+            "comment_prefix": str_type(),
+            "blocked": bool_type(),
+            "order": str_or_arr(),
+            "tiers": arr_type(),
+            "all_versions": bool_type(),
         }),
-        true,
+        false,
     )
 }
 
-/// The parameters of joppa_search.
+/// Parameters of `joppa_search`.
 pub(super) fn search() -> Value {
     node_filters(
         json!({
-            "workspace": text(WORKSPACE),
-            "query": {"type":"string","minLength":1,"maxLength":2000,"description":"words or a copied public ID"},
-            "limit": {"type":"integer","minimum":1,"maximum":25,"description":"default 10"},
-            "cursor": text(CURSOR),
-            "all_versions": {"type":"boolean","description":"also past revisions and archived objects"},
-            "all_workspaces": {"type":"boolean","description":"every readable workspace"},
-            "fields": {"type":"array","description":"title, excerpt, revision, status"},
+            "workspace": str_type(),
+            "query": str_type(),
+            "limit": {"type":"integer","minimum":1,"maximum":25},
+            "cursor": str_type(),
+            "all_versions": bool_type(),
+            "all_workspaces": bool_type(),
+            "fields": {"type":"array","description":"title,excerpt,revision,status"},
         }),
-        false,
+        true,
     )
 }
 

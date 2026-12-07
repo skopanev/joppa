@@ -56,10 +56,9 @@ fn initialize_gives_the_read_and_write_rules_in_at_most_3500_bytes() {
     }
 }
 
-/// The budget of tools/list. The reply had 19603 bytes before stage 2 of the payload diet. The
-/// filters not_data, has_tests and comment_prefix of joppa_objects and by_alias, op, kind and
-/// target of joppa_history added about 450 bytes.
-const TOOLS_BUDGET: usize = 14600;
+/// Budget of `tools/list` and `joppa_objects` after the 7 Dec schema diet.
+const TOOLS_BUDGET: usize = 7600;
+const OBJECTS_BUDGET: usize = 1500;
 
 #[test]
 fn tools_list_stays_in_its_budget_and_each_property_has_a_short_description() {
@@ -71,8 +70,8 @@ fn tools_list_stays_in_its_budget_and_each_property_has_a_short_description() {
     );
     for (text, most) in [
         ("Optional. Your agent name under this account", 0),
-        ("Over 1 kb: prefer attach as a file", 1),
-        ("in at least 80% of sentences", 1),
+        ("Over 1 kb: prefer attach as a file", 0),
+        ("in at least 80% of sentences", 0),
         ("field_hint", 0),
     ] {
         let count = body.matches(text).count();
@@ -82,20 +81,38 @@ fn tools_list_stays_in_its_budget_and_each_property_has_a_short_description() {
     let mut found = vec![];
     properties(&reply, "", &mut found);
     for (path, property) in &found {
-        let text = property["description"].as_str().unwrap_or_default();
-        assert!(!text.trim().is_empty(), "{path} has no description");
-        if path.ends_with(".alias") {
-            assert!(text.chars().count() <= 40, "{path}: {text}");
+        assert!(
+            property.get("type").is_some() || property.get("description").is_some(),
+            "{path} has neither type nor description"
+        );
+        if let Some(text) = property.get("description").and_then(Value::as_str) {
+            assert!(
+                !text.trim().is_empty() && text.chars().count() <= 80,
+                "{path}: {text}"
+            );
         }
     }
     let tools = reply["result"]["tools"].as_array().unwrap();
     let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
-    let fields = &tool("joppa_objects")["inputSchema"]["properties"]["fields"]["description"];
-    let fields = fields.as_str().unwrap();
+    let obj = tool("joppa_objects");
+    let obj_chars = obj.to_string().chars().count();
     assert!(
-        fields.contains("on a list and on an address read"),
-        "{fields}"
+        obj_chars < OBJECTS_BUDGET,
+        "joppa_objects has {obj_chars} chars"
     );
+    let obj_props = &obj["inputSchema"]["properties"];
+    assert_eq!(
+        obj_props["note_status"]["enum"],
+        json!(["unprocessed", "processed"])
+    );
+    assert_eq!(
+        obj_props["direction"]["enum"],
+        json!(["outgoing", "incoming"])
+    );
+    let fields = obj_props["fields"]["description"].as_str().unwrap();
+    for word in ["title", "revision", "body", "status"] {
+        assert!(fields.contains(word), "{fields}");
+    }
     let help = &tool("joppa_help")["inputSchema"]["properties"]["section"]["enum"];
     assert!(!help.as_array().unwrap().contains(&json!("tree")), "{help}");
     let command = &tool("joppa_command")["inputSchema"]["properties"]["command"];
