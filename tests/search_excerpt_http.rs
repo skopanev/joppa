@@ -31,6 +31,8 @@ async fn an_excerpt_gives_the_own_data_of_the_object_without_its_parents() -> Re
     write(&pool, &ws, json!({"op":"save_object","kind":"domain","id":"p","revision":0,"parent":null,"data":{"title":"Parent","owner":"owner","body":"Parent context alpha"},"reason":"Excerpt test"})).await?;
     write(&pool, &ws, json!({"op":"save_object","kind":"capability","id":"c","revision":0,"parent":"domain:p","data":{"title":"Child","owner":"owner","body":"Old child text"},"reason":"Excerpt test"})).await?;
     write(&pool, &ws, json!({"op":"save_object","kind":"capability","id":"c","revision":1,"parent":"domain:p","data":{"title":"Child","owner":"owner","body":"Own child text bravo"},"reason":"Excerpt test"})).await?;
+    // A search read builds no row: the rows of the writes come first.
+    store::search::build_now(&pool, &ws).await?;
     let (_fake, endpoint) = world::provider().await?;
     let server = world::serve(&url, &["owner", "bot"], &endpoint).await?;
     let found = world::mcp(
@@ -53,6 +55,7 @@ async fn an_excerpt_gives_the_own_data_of_the_object_without_its_parents() -> Re
     write(&pool, &ws, json!({"op":"save_object","kind":"requirement","id":"r","revision":1,"parent":"capability:c","data":{"title":"Rule","owner":"owner","body":"Rule text again"},"reason":"Excerpt test"})).await?;
     write(&pool, &ws, json!({"op":"save_object","kind":"consumer","id":"buyer","revision":0,"parent":null,"data":{"title":"Buyer","owner":"owner"},"reason":"Excerpt test"})).await?;
     write(&pool, &ws, json!({"op":"save_object","kind":"ac","id":"a","revision":0,"parent":"requirement:r","data":{"title":"Charlie check","owner":"owner","consumer":"buyer","before_launch":false,"depends_on":[]},"reason":"Excerpt test"})).await?;
+    store::search::build_now(&pool, &ws).await?;
     let hits = world::mcp(
         &server.root,
         "bot",

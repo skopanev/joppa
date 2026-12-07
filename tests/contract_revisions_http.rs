@@ -139,6 +139,8 @@ async fn v2_default_serves_minimum_object_and_flat_thin_receipts_with_stable_key
             && full["files"].is_null()
             && full["nope"].is_null()
     );
+    // A search read builds no row: the rows of the writes come first.
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
     let search = call(&w, &w.bot, "joppa_search", json!({"query":"Updated body"})).await?;
     let hit = &search["items"][0];
     ensure!(

@@ -2,6 +2,10 @@
 //! fusion and the page of results, in one repeatable-read transaction.
 use super::*;
 
+/// The public name and the search position of a workspace. A workspace whose first search
+/// rows still wait has no search state yet: it takes the name of its board and position 0.
+const STATE: &str = "SELECT COALESCE((SELECT canonical_id FROM joppa.search_state WHERE workspace=$1),(SELECT state->>'workspace_id' FROM joppa.board_cache WHERE workspace=$1),$1), COALESCE((SELECT position FROM joppa.search_state WHERE workspace=$1),0)";
+
 /// The reply of one search. With semantic_status exact_match, only an exact match answers:
 /// without one the reply is None.
 pub(super) async fn answer(
@@ -23,12 +27,7 @@ pub(super) async fn answer(
     for ws in scope.iter().filter(|_| actor.is_some()) {
         access::check(&*tx, ws, actor.unwrap_or_default(), false).await?;
     }
-    let state = tx
-        .query_one(
-            "SELECT canonical_id,position FROM joppa.search_state WHERE workspace=$1",
-            &[home],
-        )
-        .await?;
+    let state = tx.query_one(STATE, &[home]).await?;
     let canonical: String = state.get(0);
     let position: i64 = state.get(1);
     // The node filters keep the same objects in the counts and in each candidate list.
@@ -184,14 +183,7 @@ pub(super) async fn answer(
         .collect::<Vec<_>>();
     let mut workspaces = vec![];
     for ws in scope {
-        workspaces.push(
-            tx.query_one(
-                "SELECT canonical_id FROM joppa.search_state WHERE workspace=$1",
-                &[ws],
-            )
-            .await?
-            .get::<_, String>(0),
-        );
+        workspaces.push(tx.query_one(STATE, &[ws]).await?.get::<_, String>(0));
     }
     tx.commit().await?;
     Ok(Some(json!({

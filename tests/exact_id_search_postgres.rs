@@ -45,6 +45,8 @@ async fn a_search_for_an_exact_id_sends_no_request_to_the_embedding_provider() -
     let read = store::read_objects(&pool, &ws, "bot", &scope).await?;
     let item = read["item_id"].as_str().unwrap_or_default().to_owned();
     ensure!(!item.is_empty() && !item.contains(':'), "{read}");
+    // A search read builds no row: the rows of the write come first.
+    store::search::build_now(&pool, &ws).await?;
     let (fake, endpoint) = world::provider().await?;
     let embedder = Embedder::new("test-only-key".into(), endpoint)?;
     let mut evidence = vec![];

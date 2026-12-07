@@ -151,6 +151,8 @@ async fn a_provider_failure_at_query_time_keeps_the_word_results() -> Result<()>
     fake.down.store(true, Ordering::SeqCst);
     let server = world::serve(&url, &["owner", "bot"], &endpoint).await?;
     save(&server.root, &ws, "keys", "Passkey sign in", 0).await?;
+    // A search read builds no row: the word rows of the write come first.
+    store::search::build_now(&pool, &ws).await?;
     let http = world::http_search(&server.root, "bot", &ws, &[("q", "passkey")]).await?;
     let tool = world::mcp(
         &server.root,

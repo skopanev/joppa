@@ -53,6 +53,8 @@ async fn an_mcp_hit_gives_200_characters_no_score_and_the_named_fields() -> Resu
     let world = &w;
     let search =
         move |args: Value| async move { world.mcp(&world.bot, "joppa_search", args).await };
+    // A search read builds no row: the rows of the writes come first.
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
     let page = search(json!({"query":"zebra"})).await?;
     let page = page.map_err(anyhow::Error::msg)?;
     let counters = ["indexed", "embedded", "mode", "semantic_status"];

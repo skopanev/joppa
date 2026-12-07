@@ -58,7 +58,7 @@ pub async fn find_with(
 ) -> Result<Value> {
     check(query, limit)?;
     // Authorization precedes any query embedding or provider traffic.
-    let home = super::search::current(pool, workspace, Some(actor)).await?;
+    let home = readable(pool, workspace, Some(actor)).await?;
     let scope = scope(pool, actor, home, flags.all_workspaces).await?;
     let words = (query, Within::Filter(filter), limit, flags);
     rank(pool, Some(actor), &scope, words, embedder).await
@@ -74,7 +74,7 @@ async fn scope(pool: &Pool, actor: &str, home: String, all: bool) -> Result<Vec<
             let Some(id) = item["id"].as_str() else {
                 continue;
             };
-            if let Ok(other) = super::search::current(pool, id, Some(actor)).await
+            if let Ok(other) = readable(pool, id, Some(actor)).await
                 && !scope.contains(&other)
             {
                 scope.push(other);
@@ -96,7 +96,7 @@ pub(crate) async fn find_within(
     embedder: Option<&Embedder>,
 ) -> Result<Vec<String>> {
     check(query, limit)?;
-    let home = super::search::current(pool, workspace, None).await?;
+    let home = readable(pool, workspace, None).await?;
     let flags = Flags {
         lean: true,
         ..Flags::default()
@@ -172,8 +172,12 @@ mod reply;
 use reply::answer;
 #[path = "search_candidates.rs"]
 mod candidates;
+#[path = "search_read.rs"]
+mod read_state;
 #[path = "search_similar.rs"]
 mod similar_search;
+pub use read_state::build_now;
+use read_state::readable;
 pub use similar_search::{score, similar};
 #[path = "search_excerpt.rs"]
 mod excerpt_text;

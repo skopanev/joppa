@@ -7,6 +7,13 @@ use joppa::store;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// A search after a build of the waiting rows: a search read builds no row (ac:6zvnk4k2),
+/// so the build that the test measures runs before the read.
+async fn search(w: &record_world::World, args: Value) -> Result<Result<Value, String>> {
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
+    w.mcp(&w.bot, "joppa_search", args).await
+}
+
 async fn setup_domain_schema(w: &record_world::World) -> Result<()> {
     let tree = store::tree_schema(&w.pool, &w.ws, "owner", None).await?;
     let mut types = tree["schema"]["types"].clone();
@@ -66,7 +73,7 @@ async fn full_search_build_writes_rows_in_steps_of_500_objects_and_deletes_by_ki
 
     // First build each domain row through normal pending drain so we have the single-object
     // reference rows, then archive darch and leave a stale row + "*" in search_pending.
-    w.mcp(&w.bot, "joppa_search", json!({"query":"Domain 0000"}))
+    search(&w, json!({"query":"Domain 0000"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     let conn = w.pool.get().await?;
@@ -145,8 +152,7 @@ async fn full_search_build_writes_rows_in_steps_of_500_objects_and_deletes_by_ki
     )
     .await?;
 
-    let hit = w
-        .mcp(&w.bot, "joppa_search", json!({"query":"Domain 1200"}))
+    let hit = search(&w, json!({"query":"Domain 1200"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     ensure!(

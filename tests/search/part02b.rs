@@ -15,7 +15,7 @@ async fn hybrid_search_after_the_index_reads(
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let embedder = Embedder::new("test-only-key".into(), format!("http://{addr}/embeddings"))?;
     let denied =
-        store::search::find(pool, "outsider", ws, "renewal", None, 10, Some(&embedder)).await;
+        find(pool, "outsider", ws, "renewal", None, 10, Some(&embedder)).await;
     assert!(denied.is_err());
     assert_eq!(
         provider.calls.load(Ordering::SeqCst),
@@ -23,7 +23,7 @@ async fn hybrid_search_after_the_index_reads(
         "denied queries must never reach the provider"
     );
     store::search_indexer::drain(pool, &embedder).await?;
-    let hybrid = store::search::find(
+    let hybrid = find(
         pool,
         "agent",
         ws,
@@ -38,7 +38,7 @@ async fn hybrid_search_after_the_index_reads(
     assert_eq!(hybrid["items"][0]["id"], "r");
     assert_eq!(hybrid["embedded"], hybrid["indexed"]);
     provider.fail.store(true, Ordering::SeqCst);
-    let fallback = store::search::find(
+    let fallback = find(
         pool,
         "agent",
         ws,
@@ -93,7 +93,7 @@ async fn hybrid_search_after_the_index_reads(
         &json!({"op":"archive_object","target":"domain:unused","revision":3,"reason":"Out of scope"}),
     )
     .await?;
-    assert!(store::search::find(pool,"agent",ws,"archive",Some("domain"),10,None).await?["items"].as_array().unwrap().is_empty());
+    assert!(find(pool,"agent",ws,"archive",Some("domain"),10,None).await?["items"].as_array().unwrap().is_empty());
     // An archived old AC disappears from search.
     let criteria = store::read_objects(
         pool,
@@ -110,14 +110,14 @@ async fn hybrid_search_after_the_index_reads(
             &json!({"op":"archive_object","target":item["address"],"revision":item["revision"],"reason":"Out of scope"})).await?;
     }
     assert!(
-        store::search::find(pool, "agent", ws, public, Some("ac"), 10, None).await?["items"]
+        find(pool, "agent", ws, public, Some("ac"), 10, None).await?["items"]
             .as_array()
             .unwrap()
             .is_empty()
     );
     let new = format!("renamed-{}", uuid::Uuid::new_v4().simple());
     store::execute_input(pool,ws,"owner","rename",&json!({"op":"update_workspace","workspace_id":new,"reference_prefix":new,"title":"Renamed","reason":"Owner requested"})).await?;
-    let found = store::search::find(
+    let found = find(
         pool,
         "agent",
         ws,
@@ -141,7 +141,7 @@ async fn hybrid_search_after_the_index_reads(
         after
     );
     assert_eq!(
-        store::search::find(
+        find(
             pool,
             "agent",
             &new,
@@ -155,7 +155,7 @@ async fn hybrid_search_after_the_index_reads(
     );
     // The actual runtime grants support cache refresh without granting journal mutation.
     let role = format!("search_runtime_{}", uuid::Uuid::new_v4().simple());
-    pool.get().await?.batch_execute(&format!("CREATE ROLE {role} NOLOGIN; GRANT USAGE ON SCHEMA joppa TO {role}; GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA joppa TO {role}; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA joppa TO {role}; GRANT UPDATE,DELETE ON joppa.search_documents,joppa.search_state,joppa.search_revisions,joppa.search_pending TO {role}; GRANT UPDATE ON joppa.board_cache,joppa.objects,joppa.state_revisions,joppa.state_entries TO {role}; GRANT DELETE ON joppa.state_entries TO {role}; GRANT DELETE ON joppa.object_links TO {role};")).await?;
+    pool.get().await?.batch_execute(&format!("CREATE ROLE {role} NOLOGIN; GRANT USAGE ON SCHEMA joppa TO {role}; GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA joppa TO {role}; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA joppa TO {role}; GRANT UPDATE,DELETE ON joppa.search_documents,joppa.search_state,joppa.search_revisions,joppa.search_pending TO {role}; GRANT UPDATE ON joppa.board_cache,joppa.objects,joppa.state_revisions,joppa.state_entries TO {role}; GRANT DELETE ON joppa.state_entries TO {role}; GRANT DELETE ON joppa.object_links TO {role}; GRANT UPDATE,DELETE ON joppa.field_changes TO {role};")).await?;
     let mut url = reqwest::Url::parse(&std::env::var("JOPPA_TEST_DATABASE_URL")?)?;
     url.query_pairs_mut()
         .append_pair("options", &format!("-c role={role}"));
@@ -172,7 +172,7 @@ async fn hybrid_search_after_the_index_reads(
     )
     .await?;
     assert_eq!(
-        store::search::find(
+        find(
             &runtime,
             "agent",
             &new,

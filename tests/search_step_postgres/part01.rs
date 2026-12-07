@@ -7,7 +7,7 @@ async fn enrollment_by_grant_queues_move_marker_not_full_rebuild() -> Result<()>
     let w = record_world::world(&["tests/x.rs > t"]).await?;
     setup_domain_schema(&w).await?;
     // Bring search_state up to current position P and empty search_pending.
-    w.mcp(&w.bot, "joppa_search", json!({"query":"R"}))
+    search(&w, json!({"query":"R"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     let conn = w.pool.get().await?;
@@ -73,8 +73,7 @@ async fn enrollment_by_grant_queues_move_marker_not_full_rebuild() -> Result<()>
         "after save got {after_save:?}"
     );
 
-    let found = w
-        .mcp(&w.bot, "joppa_search", json!({"query":"Domain X"}))
+    let found = search(&w, json!({"query":"Domain X"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     ensure!(
@@ -116,7 +115,7 @@ async fn concurrent_searches_after_a_single_save_build_only_the_changed_object()
             .await?
             .map_err(anyhow::Error::msg)?;
     }
-    w.mcp(&w.bot, "joppa_search", json!({"query":"Item 0001"}))
+    search(&w, json!({"query":"Item 0001"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     tokio::time::sleep(std::time::Duration::from_millis(450)).await;
@@ -146,7 +145,7 @@ async fn concurrent_searches_after_a_single_save_build_only_the_changed_object()
     for _ in 0..8 {
         let w = w.clone();
         set.spawn(async move {
-            w.mcp(&w.bot, "joppa_search", json!({"query":"Unique needle"}))
+            search(&w, json!({"query":"Unique needle"}))
                 .await?
                 .map_err(anyhow::Error::msg)
         });

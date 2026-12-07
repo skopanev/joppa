@@ -10,8 +10,9 @@ use crate::embeddings::{self, Embedder, PROFILE};
 const MAX_ROWS: usize = 1000;
 
 /// The live node of `target` in `home`, through an old alias too: its kind, ID, title,
-/// content and the stored vector of the current profile.
-const TARGET: &str = "SELECT d.kind,d.local_id,d.title,d.content,CASE WHEN d.embedding_profile=$3 THEN d.embedding::text END FROM joppa.objects o JOIN joppa.search_documents d ON d.workspace=o.workspace AND d.kind=o.kind AND d.local_id=o.local_id WHERE o.workspace=$1 AND o.present AND o.address=COALESCE((SELECT a.target FROM joppa.object_aliases a WHERE a.workspace=$1 AND a.address=$2),$2)";
+/// content and the stored vector of the current profile. A node whose search row still waits
+/// takes its title and its data from the object.
+const TARGET: &str = "SELECT o.kind,o.local_id,COALESCE(d.title,o.document->'data'->>'title',o.local_id),COALESCE(d.content,(o.document->'data')::text),CASE WHEN d.embedding_profile=$3 THEN d.embedding::text END FROM joppa.objects o LEFT JOIN joppa.search_documents d ON d.workspace=o.workspace AND d.kind=o.kind AND d.local_id=o.local_id WHERE o.workspace=$1 AND o.present AND o.address=COALESCE((SELECT a.target FROM joppa.object_aliases a WHERE a.workspace=$1 AND a.address=$2),$2)";
 
 /// The page of a likeness search: limit, offset, min_score and all_workspaces.
 pub type Page = (i64, usize, f64, bool);
@@ -33,7 +34,7 @@ pub async fn similar(
         "min_score must be a number from 0 to 1"
     );
     // Authorization precedes any provider traffic.
-    let home = super::search::current(pool, workspace, Some(actor)).await?;
+    let home = super::readable(pool, workspace, Some(actor)).await?;
     let row = pool
         .get()
         .await?

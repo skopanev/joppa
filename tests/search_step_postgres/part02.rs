@@ -8,7 +8,7 @@ async fn move_marker_on_cold_cache_advances_search_state_without_loading_rows_or
 -> Result<()> {
     let w = record_world::world(&["tests/x.rs > t"]).await?;
     setup_domain_schema(&w).await?;
-    w.mcp(&w.bot, "joppa_search", json!({"query":"R"}))
+    search(&w, json!({"query":"R"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     let conn = w.pool.get().await?;
@@ -38,8 +38,7 @@ async fn move_marker_on_cold_cache_advances_search_state_without_loading_rows_or
     )
     .await?;
 
-    let hit = w
-        .mcp(&w.bot, "joppa_search", json!({"query":"R"}))
+    let hit = search(&w, json!({"query":"R"}))
         .await?
         .map_err(anyhow::Error::msg)?;
     ensure!(hit["items"].as_array().is_some_and(|a| !a.is_empty()), "{hit}");

@@ -32,6 +32,8 @@ pub async fn db() -> Result<(deadpool_postgres::Pool, String)> {
 /// (invoice) and gift (renewal, archived), with every row embedded.
 pub struct Setup {
     pub server: world::Server,
+    /// The test provider. Only some tests stop it.
+    #[allow(dead_code)]
     pub fake: world::Fake,
     pub ws: String,
     pub pool: deadpool_postgres::Pool,

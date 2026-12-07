@@ -192,6 +192,9 @@ async fn documents(
     }
     Ok(documents)
 }
+/// Bring the search rows of `workspace` up to its journal, after the access check of `actor`.
+/// It waits for the search lock, so only the indexer and the reconcile pass call it. A search
+/// read calls search_read::readable.
 pub(super) async fn current(pool: &Pool, workspace: &str, actor: Option<&str>) -> Result<String> {
     let mut conn = pool.get().await?;
     let tx = conn.transaction().await?;
@@ -199,35 +202,46 @@ pub(super) async fn current(pool: &Pool, workspace: &str, actor: Option<&str>) -
     if let Some(actor) = actor {
         access::check(&*tx, &workspace, actor, false).await?;
     }
-    let status = "SELECT COALESCE((SELECT position FROM joppa.search_state WHERE workspace=$1),-1), COALESCE((SELECT max(position) FROM joppa.events WHERE workspace=$1),0), EXISTS(SELECT 1 FROM joppa.search_pending WHERE workspace=$1)";
-    let flags = |r: tokio_postgres::Row| {
-        (
-            r.get::<_, bool>(2),
-            r.get::<_, i64>(0) != r.get::<_, i64>(1),
-        )
-    };
-    let (pending, behind) = flags(tx.query_one(status, &[&workspace]).await?);
+    let (pending, behind) = lag(tx.query_one(STATUS, &[&workspace]).await?);
     if pending || behind {
         // The search lock keeps the search builders apart, and no write waits for it.
         tx.execute(super::search_pending::LOCK, &[&workspace])
             .await?;
-        // Read the current state after acquiring the lock so a waiter never repeats a build.
-        let (pending, behind) = flags(tx.query_one(status, &[&workspace]).await?);
-        let built = pending && super::search_pending::build(&*tx, &workspace).await?;
-        if !built {
-            let (still_pending, behind) = if pending {
-                flags(tx.query_one(status, &[&workspace]).await?)
-            } else {
-                (false, behind)
-            };
-            if !still_pending && behind {
-                let (state, position) = super::state_cache::read(&*tx, &workspace).await?;
-                project(&*tx, &workspace, &state, position, None).await?;
-            }
-        }
+        build_locked(&tx, &workspace).await?;
     }
     tx.commit().await?;
     Ok(workspace)
 }
 
-pub use super::search_query::{Flags, find, find_with, similar};
+/// The search position, the journal position and whether objects wait for search rows.
+pub(super) const STATUS: &str = "SELECT COALESCE((SELECT position FROM joppa.search_state WHERE workspace=$1),-1), COALESCE((SELECT max(position) FROM joppa.events WHERE workspace=$1),0), EXISTS(SELECT 1 FROM joppa.search_pending WHERE workspace=$1)";
+
+/// (objects wait, rows lag the journal) of a STATUS row. A search position ahead of the
+/// journal, as after a concurrent report, does not lag.
+pub(super) fn lag(r: tokio_postgres::Row) -> (bool, bool) {
+    (r.get::<_, bool>(2), r.get::<_, i64>(0) < r.get::<_, i64>(1))
+}
+
+/// Build the waiting search rows of `workspace`. The caller holds the search lock.
+pub(super) async fn build_locked(
+    tx: &tokio_postgres::Transaction<'_>,
+    workspace: &str,
+) -> Result<()> {
+    // Read the state after the lock, so a waiter never repeats a build.
+    let (pending, behind) = lag(tx.query_one(STATUS, &[&workspace]).await?);
+    let built = pending && super::search_pending::build(tx, workspace).await?;
+    if !built {
+        let (still_pending, behind) = if pending {
+            lag(tx.query_one(STATUS, &[&workspace]).await?)
+        } else {
+            (false, behind)
+        };
+        if !still_pending && behind {
+            let (state, position) = super::state_cache::read(tx, workspace).await?;
+            project(tx, workspace, &state, position, None).await?;
+        }
+    }
+    Ok(())
+}
+
+pub use super::search_query::{Flags, build_now, find, find_with, similar};

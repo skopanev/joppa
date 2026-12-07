@@ -47,7 +47,7 @@ async fn current_search_is_scoped_fresh_rebuildable_and_hybrid_without_touching_
     )
     .await?;
     let before = store::read(&pool, &ws, "owner", &store::Scope::full()).await?;
-    let text = store::search::find(
+    let text = find(
         &pool,
         "agent",
         &ws,
@@ -61,7 +61,7 @@ async fn current_search_is_scoped_fresh_rebuildable_and_hybrid_without_touching_
     assert_eq!(text["semantic_status"], "not_configured");
     assert_eq!(text["items"][0]["id"], "r");
     assert_eq!(text["items"][0]["revision"], 2);
-    let russian = store::search::find(
+    let russian = find(
         &pool,
         "agent",
         &ws,
@@ -74,11 +74,11 @@ async fn current_search_is_scoped_fresh_rebuildable_and_hybrid_without_touching_
     assert_eq!(russian["items"][0]["id"], "r");
     let public = before["system_ids"]["ac"]["ios"].as_str().unwrap();
     assert_eq!(
-        store::search::find(&pool, "agent", &ws, public, None, 10, None).await?["items"][0]["system_id"],
+        find(&pool, "agent", &ws, public, None, 10, None).await?["items"][0]["system_id"],
         public
     );
     assert!(
-        store::search::find(&pool, "outsider", &ws, "renewal", None, 10, None)
+        find(&pool, "outsider", &ws, "renewal", None, 10, None)
             .await
             .is_err()
     );
@@ -100,12 +100,12 @@ async fn current_search_is_scoped_fresh_rebuildable_and_hybrid_without_touching_
     )
     .await?;
     assert!(
-        store::search::find(&pool, "owner", &ws, "foreign-only", None, 10, None).await?["items"]
+        find(&pool, "owner", &ws, "foreign-only", None, 10, None).await?["items"]
             .as_array()
             .unwrap()
             .is_empty()
     );
-    // A missing cache is reconstructed from the unchanged journal on an authorized search.
+    // A missing cache is rebuilt from the unchanged journal by the next build.
     pool.get()
         .await?
         .execute(
@@ -118,7 +118,7 @@ async fn current_search_is_scoped_fresh_rebuildable_and_hybrid_without_touching_
         .execute("DELETE FROM joppa.search_state WHERE workspace=$1", &[&ws])
         .await?;
     assert_eq!(
-        store::search::find(
+        find(
             &pool,
             "agent",
             &ws,

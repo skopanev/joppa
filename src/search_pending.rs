@@ -1,7 +1,8 @@
 //! The search rows that writes leave for later (migrations 072 and 073). A write adds one row
-//! for each object that it reaches, with its journal position. Each search read builds their rows first,
-//! and the background pass of the indexer builds them after the writes of a workspace pause, so
-//! a write builds no search row. The builders hold the search lock, not the write lock: a
+//! for each object that it reaches, with its journal position. A search read builds no row: it
+//! starts a detached build when no builder holds the search lock (search.rs), and the
+//! background pass of the indexer builds them after the writes of a workspace pause, so a
+//! write builds no search row. The builders hold the search lock, not the write lock: a
 //! builder removes only the objects of the position of its state, and a later write keeps its
 //! rows for the next build.
 use super::*;
@@ -15,6 +16,9 @@ const MOVE: &str = "#";
 
 /// The lock of the search builders of one workspace. Writes take another key.
 pub(super) const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1,91827103))";
+
+/// The search lock when it is free, else false at once: a search read never waits for it.
+pub(super) const TRY_LOCK: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended($1,91827103))";
 
 /// The pause after a write before the background pass builds the rows.
 const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
