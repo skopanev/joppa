@@ -63,3 +63,6 @@ ssh "${ssh_args[@]}" "$target" \
 curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
     --connect-timeout 10 --max-time 15 "https://$domain/health"
 printf '\nDeployed %s at https://%s\n' "$revision" "$domain"
+# Read-only telemetry of the commit that shipped: a failure only warns, the service stays.
+git -C "$repo" show "$commit:server/telemetry.sh" | ssh "${ssh_args[@]}" "$target" 'bash -s' || \
+    echo 'WARNING: the post-deploy telemetry failed. The deployed service stays.' >&2

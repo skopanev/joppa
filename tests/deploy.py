@@ -19,6 +19,7 @@ class Deployment(unittest.TestCase):
         self.repo = self.root / "repo"
         (self.repo / "server").mkdir(parents=True)
         shutil.copy(SOURCE / "server/deploy.sh", self.repo / "server/deploy.sh")
+        shutil.copy(SOURCE / "server/telemetry.sh", self.repo / "server/telemetry.sh")
         self.git("init", "-q")
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture")
@@ -45,6 +46,9 @@ elif cmd.startswith('tar -xzf -'):
                 with tarfile.open(fileobj=io.BytesIO(archive.extractfile(entry).read())) as source:
                     pathlib.Path(os.environ['TEST_PACKED_MARKER']).write_bytes(source.extractfile('commit-marker').read())
     pathlib.Path(os.environ['TEST_CONTENTS']).write_text(json.dumps(names))
+elif cmd == 'bash -s':
+    print('telemetry: ' + sys.stdin.readline().strip())
+    sys.exit(int(os.environ.get('TEST_TELEMETRY_EXIT', '0')))
 elif 'install.sh' in cmd:
     if os.environ.get('TEST_MOVE_HEAD'):
         subprocess.run(['git', '-C', os.environ['TEST_REPO'], 'checkout', '--detach', os.environ['TEST_MOVE_HEAD']], check=True, capture_output=True)
@@ -82,6 +86,13 @@ elif 'install.sh' in cmd:
         self.assertEqual(result.returncode, 23)
         self.assertNotIn("Deployed", result.stdout)
         self.assertIn("rm -rf -- '/root/joppa-deploy.TEST1234'", self.log.read_text())
+
+    def test_a_failed_telemetry_warns_and_keeps_the_healthy_deploy(self):
+        """[ac:jzo1we2g test:smmfudkb] The telemetry of the shipped commit runs after the health check."""
+        result = self.deploy(TEST_TELEMETRY_EXIT="5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(result.stdout.index("Deployed"), result.stdout.index("telemetry: #!/usr/bin/env bash"))
+        self.assertIn("WARNING: the post-deploy telemetry failed. The deployed service stays.", result.stderr)
 
     def test_dirty_checkout_is_rejected_before_connecting(self):
         """[ac:release-commit-integrity-ac1] Reject a dirty release checkout."""

@@ -31,7 +31,7 @@ jobs:
             sleep 1
           done
           exit 1
-      - run: bash -n server/*.sh && python3 tests/deploy.py && python3 tests/platform_config.py
+      - run: bash -n server/*.sh && python3 tests/deploy.py && python3 tests/platform_config.py && python3 tests/telemetry.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

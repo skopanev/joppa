@@ -71,6 +71,14 @@ derived `search_*` table rows while keeping their table definitions) to
 last deploy. When `/etc/joppa/backup.env` exists, it also runs `joppa-backup.service` once.
 A failed dump or backup stops the deploy while the old version still runs.
 
+After the health check passes, the deploy sends `server/telemetry.sh` of the shipped commit to
+the host and prints a read-only report: CPU and load, memory and swap, disk and inodes, the
+database size, connections and 5 largest tables, the state of joppa, caddy, postgresql and the
+backup timer, the last backup result and kernel OOM lines. It also prints a summary of the logs
+of the last 6 hours: the slow requests by MCP tool or HTTP path (count, average ms, max ms), and
+the warnings and errors of joppa, postgresql and caddy. `JOPPA_TELEMETRY_HOURS` sets another
+window. A failed diagnostic prints a warning and never changes the deployed service.
+
 Before you change `BOARD_PROJECTION_VERSION`, time `joppa migrate` on a copy of the
 production database. Do the same for any other change that replays journals at start.
 Put the measured time in the deploy request. If a replay runs too long, the service
