@@ -197,4 +197,7 @@ pub fn validate_field(w: &Workspace, kind: &str, data: &serde_json::Value) -> Re
 
 #[path = "ac_tests_status.rs"]
 mod status;
-pub use status::{Boundary, CriterionStatus, Report, TestResult, TestStatus, criterion_status};
+pub use status::{
+    Boundary, CriterionStatus, Report, ReportIndex, TestResult, TestStatus, criterion_status,
+    criterion_status_indexed,
+};

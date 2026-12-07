@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// Every route of the server: the method and the path pattern.
-const ROUTES: [(&str, &str); 57] = [
+const ROUTES: [(&str, &str); 58] = [
     ("GET", "/.well-known/oauth-protected-resource"),
     ("GET", "/.well-known/oauth-protected-resource/mcp"),
     ("GET", "/.well-known/oauth-authorization-server"),
@@ -66,6 +66,7 @@ const ROUTES: [(&str, &str); 57] = [
     ("POST", "/api/workspaces/{workspace}/write-key"),
     ("POST", "/api/workspaces/{workspace}/write-key/revoke"),
     ("POST", "/api/data"),
+    ("POST", "/api/write"),
     // The delete goes last: it removes the workspace of the other routes.
     ("POST", "/api/workspaces/{workspace}/delete"),
 ];

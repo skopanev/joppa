@@ -1,23 +1,16 @@
-//! Part of objects_dimensions.rs: the dimension tones of one write. Only the nodes that the
-//! status projection of the write recomputes get new tones, and a node outside that set gives
-//! its stored tones. The values equal the full projection (`project`), which runs instead
-//! when the dimensions change, when a changed node with present children gets other
-//! dimension values, or when the recomputed nodes form a cycle. The write reads the values of
-//! only the nodes that the tones read.
+//! Part of objects_dimensions.rs: dimension tones of one write. Only recomputed nodes get new
+//! tones while untouched nodes keep stored tones. Full `project` runs only when dimensions
+//! change, an unedited present child inherits changed dimension values, or a cycle appears.
 use super::super::projection::store_rows;
 use super::super::tone_items::{PRIORITY, highest, rule_of};
 use super::*;
 
-/// A cycle among the recomputed nodes: only the full projection gives its order.
 struct Cycle;
 
-/// The rows that the tones of the recomputed nodes read.
 struct Rows {
-    /// The kind of each present recomputed node.
     kinds: BTreeMap<String, String>,
     children: BTreeMap<String, Vec<String>>,
     linked: BTreeMap<String, BTreeSet<String>>,
-    /// The stored tones of each present child and linking object.
     stored: BTreeMap<String, Value>,
 }
 
@@ -29,6 +22,7 @@ pub(in crate::store) async fn update(
     (state, previous): (&Workspace, &Workspace),
     dirty: &BTreeSet<String>,
     nodes: &BTreeSet<String>,
+    loaded: Option<(&BTreeSet<String>, super::super::reports::Loaded)>,
 ) -> Result<()> {
     let dimensions = dims::dimensions(state);
     if dimensions != dims::dimensions(previous) {
@@ -38,13 +32,15 @@ pub(in crate::store) async fn update(
         return Ok(());
     }
     let rows = Rows::read(client, workspace, nodes).await?;
-    // A changed node with present children gives them other values: only the full
-    // projection reaches them.
+    // A changed node with present children outside dirty gives them other values: run project.
     for address in dirty {
         let new = dims::effective_of(state, &dimensions, address);
-        let parent =
-            !nodes.contains(address) || rows.children.get(address).is_some_and(|c| !c.is_empty());
-        if parent && new != dims::effective_of(previous, &dimensions, address) {
+        let unreached = !nodes.contains(address)
+            || rows
+                .children
+                .get(address)
+                .is_some_and(|c| c.iter().any(|x| !dirty.contains(x)));
+        if unreached && new != dims::effective_of(previous, &dimensions, address) {
             return project(client, workspace, state).await;
         }
     }
@@ -68,14 +64,24 @@ pub(in crate::store) async fn update(
         .collect();
     let (criteria, rules) = super::super::reports::criteria_and_rules(state, &tested)?;
     let keys: Vec<String> = dimensions.iter().map(|d| d.field.clone()).collect();
-    let (reports, results) = super::super::reports::results_of(
-        client,
-        workspace,
-        &criteria,
-        &keys,
-        rules.reset_on_change,
-    )
-    .await?;
+    let ok = |(t, _): &(&BTreeSet<String>, _)| {
+        criteria
+            .iter()
+            .all(|(a, l, _)| l.is_none() || t.contains(a))
+    };
+    let (reports, results) = match loaded.filter(ok) {
+        Some((_, loaded)) => loaded,
+        None => {
+            super::super::reports::results_of(
+                client,
+                workspace,
+                &criteria,
+                &keys,
+                rules.reset_on_change,
+            )
+            .await?
+        }
+    };
     let checks = crate::manual_checks::Checks::of(state, &tested);
     let mut tones: BTreeMap<&String, serde_json::Map<String, Value>> = BTreeMap::new();
     for combination in &dims::combinations(&dimensions) {

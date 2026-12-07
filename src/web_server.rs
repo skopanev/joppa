@@ -136,6 +136,12 @@ pub async fn serve(pool: Pool, host: &str, port: u16) -> Result<()> {
         )
         .route("/api/data", post(data))
         .route(
+            "/api/write",
+            post(write_route).layer(axum::extract::DefaultBodyLimit::max(
+                joppa::spaces::REQUEST_MAX,
+            )),
+        )
+        .route(
             "/api/workspaces/{workspace}/references",
             get(workspace_references),
         )

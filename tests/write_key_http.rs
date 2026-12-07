@@ -12,7 +12,10 @@ fn write_key_path(ws: &str, tail: &str) -> String {
     format!("/api/workspaces/{ws}/write-key{tail}")
 }
 
-async fn mcp_ok(w: &World, token: &str, tool: &str, args: Value) -> Result<Value> {
+async fn mcp_ok(w: &World, token: &str, tool: &str, mut args: Value) -> Result<Value> {
+    if tool == "joppa_objects" && args.get("contract_revision").is_none() {
+        args["contract_revision"] = json!(1);
+    }
     w.mcp(token, tool, args).await?.map_err(anyhow::Error::msg)
 }
 

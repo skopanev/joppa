@@ -54,26 +54,35 @@ pub(super) async fn list_rows(
         true => MEMBER,
         false => "$18::text IS NULL",
     };
+    let source = match sorted.sql.is_none() {
+        true => format!(
+            "(SELECT o.address,o.total FROM (SELECT o.address,o.inbox_status,count(*) OVER() AS total FROM joppa.objects o
+                WHERE o.workspace=$1 AND (o.present OR $17) AND {filter} AND ($7::text IS NULL OR o.inbox_status=$7) AND ({related}) AND ({member})) o
+                WHERE {after_filter} ORDER BY {order} LIMIT $5 OFFSET {offset}) p
+            JOIN joppa.objects o ON o.workspace=$1 AND o.address=p.address
+            LEFT JOIN joppa.object_aliases a ON a.workspace=o.workspace AND a.target=o.address
+            ORDER BY {order}"
+        ),
+        false => format!(
+            "(SELECT o.address,o.total FROM (SELECT o.address,count(*) OVER() AS total FROM joppa.objects o
+                WHERE o.workspace=$1 AND (o.present OR $17) AND {filter} AND ($7::text IS NULL OR o.inbox_status=$7) AND ({related}) AND ({member})) o) p
+            JOIN joppa.objects o ON o.workspace=$1 AND o.address=p.address
+            LEFT JOIN joppa.object_aliases a ON a.workspace=o.workspace AND a.target=o.address
+            WHERE {after_filter} ORDER BY {order} LIMIT $5 OFFSET {offset}"
+        ),
+    };
     let query = format!(
         r#"
         SELECT o.address,o.kind,o.local_id,o.revision,o.parent,o.title,o.owner,
             (SELECT id FROM joppa.item_ids WHERE workspace=o.workspace AND kind=COALESCE(split_part(a.address,':',1),o.kind)
                 AND local_id=COALESCE(split_part(a.address,':',2),o.local_id) AND namespace=$6),
             o.document_at,o.description,o.signal::text,o.present,o.inbox_status,o.process::text,
-            CASE WHEN $10::boolean THEN {data}::text END,o.total,
+            CASE WHEN $10::boolean THEN {data}::text END,p.total,
             (SELECT count(*) FROM joppa.objects c WHERE c.workspace=o.workspace AND c.parent=o.address AND c.present),
             CASE WHEN $10::boolean THEN (o.document->'relations')::text END,
             o.document->'data'->>'assignee',COALESCE(o.computed,'{{}}'::jsonb)::text,
             o.document->>'parent_hash',o.parent_hash_current,o.contract_hash
-        FROM (SELECT o.*,count(*) OVER() AS total FROM joppa.objects o
-        WHERE o.workspace=$1 AND (o.present OR $17)
-            AND {filter}
-            AND ($7::text IS NULL OR o.inbox_status=$7)
-            AND ({related})
-            AND ({member})) o
-        LEFT JOIN joppa.object_aliases a ON a.workspace=o.workspace AND a.target=o.address
-        WHERE {after_filter}
-        ORDER BY {order} LIMIT $5 OFFSET {offset}
+        FROM {source}
     "#,
         data = crate::computed_fields::DATA_SQL
     );

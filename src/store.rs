@@ -38,7 +38,7 @@ mod reports_details;
 mod reports_prune;
 #[path = "store_stream.rs"]
 pub(crate) mod stream;
-pub use record_results::record_results;
+pub use record_results::{BULK_MAX_RESULTS, record_results, record_results_bulk};
 pub use reports::test_status;
 #[path = "store_head.rs"]
 mod head;

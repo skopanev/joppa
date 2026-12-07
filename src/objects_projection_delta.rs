@@ -59,13 +59,17 @@ pub(in crate::store) async fn update(
     }
     tested.retain(|a| state.objects.contains_key(a));
     let targets: Vec<String> = tested.iter().cloned().collect();
-    let statuses =
-        super::reports::state_criterion_statuses(client, workspace, state, &targets).await?;
+    let dims = crate::filter_dimensions::dimensions(state);
+    let dim_keys: Vec<String> = dims.iter().map(|d| d.field.clone()).collect();
+    let (statuses, loaded) =
+        super::reports::state_statuses_with(client, workspace, state, &targets, &dim_keys).await?;
+    let loaded = (!dims.is_empty()).then_some(loaded);
     let rows: Vec<Value> = targets
         .iter()
         .map(|a| json!({"address":a,"value":statuses.get(a)}))
         .collect();
     store_rows(client, workspace, "test_status", &rows).await?;
+    let covered = tested.clone();
     let mut nodes = tested;
     // Each parent and each links target above a recomputed node.
     let mut queue: Vec<String> = nodes.iter().cloned().collect();
@@ -94,7 +98,8 @@ pub(in crate::store) async fn update(
     store_rows(client, workspace, "rollup", &patches).await?;
     stamp(client, workspace, position).await?;
     super::computed::update(client, workspace, state, previous, &dirty, &nodes).await?;
-    super::dimensions::update(client, workspace, (state, previous), &dirty, &nodes).await?;
+    let loaded = loaded.map(|l| (&covered, l));
+    super::dimensions::update(client, workspace, (state, previous), &dirty, &nodes, loaded).await?;
     Ok(true)
 }
 

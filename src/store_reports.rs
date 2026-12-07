@@ -155,6 +155,7 @@ pub(super) fn compute<'a>(
             .or_default()
             .push((*id, result));
     }
+    let index = crate::ac_tests::ReportIndex::new(reports);
     let mut statuses = std::collections::BTreeMap::new();
     for (address, saved, boundary) in criteria {
         let current = saved.as_ref();
@@ -189,18 +190,20 @@ pub(super) fn compute<'a>(
                                 )
                             })
                             .collect();
-                        crate::ac_tests::criterion_status(
+                        crate::ac_tests::criterion_status_indexed(
                             std::slice::from_ref(test),
                             false,
                             *b,
-                            reports,
+                            &index,
                             &own,
                             rules,
                         )
                     })
                     .collect(),
             ),
-            None => crate::ac_tests::criterion_status(tests, draft, boundary, reports, &own, rules),
+            None => crate::ac_tests::criterion_status_indexed(
+                tests, draft, boundary, &index, &own, rules,
+            ),
         };
         let manual = tests
             .is_empty()

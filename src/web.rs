@@ -186,6 +186,9 @@ use read_keys::*;
 #[path = "web_data.rs"]
 mod data_route;
 use data_route::*;
+#[path = "web_write.rs"]
+mod write_api;
+use write_api::*;
 #[path = "web_server.rs"]
 mod server;
 pub use server::serve;

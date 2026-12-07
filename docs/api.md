@@ -225,12 +225,20 @@ Write key section of Settings, with a browser session and no Authorization heade
 - `POST /api/workspaces/{workspace}/write-key` makes a new key and gives `{"key", "created_at"}` once. The previous key stops at once.
 - `POST /api/workspaces/{workspace}/write-key/revoke` deletes the key and gives `{"active": false}`.
 
-`POST /mcp` with `Authorization: Bearer jpt_...` accesses only the workspace of the key. Every
-other route refuses the key. The key reads its workspace, calls `joppa_record_results` when
-`test_results.key_write` is `true`, and updates present objects with `save_object` when every
-sent `data` field has `key_write: true` in `types.<kind>.fields`. Each write records `created_by`
-as `actor` with the call `alias`. If the key is revoked or `created_by` ceases to be an Editor,
-the key stops at once.
+`POST /mcp` and `POST /api/write` with `Authorization: Bearer jpt_...` access only the workspace
+of the key. Every other route refuses the key. On `POST /api/write`, send optional header
+`X-Joppa-Alias: <alias>` (or `"alias"` in the JSON body) and one JSON mode:
+
+- Test results (`1` to `10000` results in one call when `test_results.key_write` is `true`):
+  `{"workspace"?: "finik", "commit": "<lowercase git sha>", "dry_run"?: false, "results": [{"test": "test:<id> | <item_id> | <title> | <match_field>", "status": "pass|fail|skip|todo", ...fields}]}`.
+- Key-writable field updates (present objects only, `revision > 0`, every sent `data` field has
+  `key_write: true` in `types.<kind>.fields`):
+  `{"request_id": "<unique>", "command": {"op": "save_object", "kind": "<kind>", "id": "<id>", "revision": 1, "data": {...}, "reason": "..."}}`
+  or `{"request_id": "<unique>", "defaults"?: {...}, "operations": [{"ref"?: "...", "command": {...}}]}`.
+- Scoped tree read: `{"read": {<same fields as POST /api/data>}}`.
+
+Each write records `created_by` as `actor` with the call `alias`. If the key is revoked or
+`created_by` ceases to be an Editor, the key stops at once.
 
 ## Data reads
 

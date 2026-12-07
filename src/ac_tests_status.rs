@@ -1,17 +1,7 @@
-//! Criterion status from recorded test results.
-//!
-//! Each listed test counts with its latest result. The deciding record for a test is the newest
-//! one that names the test. The block test_results of the tree schema gives the rules. With
-//! same_commit fail_wins, a failure in any record of the commit of that record decides. Else, and
-//! with latest_wins, only the deciding record counts: an older skip or todo never hides a newer
-//! result. The newest row gives the message and fields. A criterion is green when the outcome of
-//! every listed test is in green_if_all, and red when one is in red_if_any. It shows the oldest
-//! commit among its tests. A skip or todo counts only in a record. Older stored reports did not
-//! run those tests. With reset_on_change, a change above a criterion sets its boundary. Records
-//! received at or before it do not count. After it, the latest eligible result of each listed
-//! test decides, also when the results come from several records. An identical repeat of a
-//! record is a new receipt of it, and its latest receipt decides whether it came after the change.
-//! After a change, a draft list is decided once every listed test has an eligible result.
+//! Criterion status from recorded test results (`test_results` rules in `result_shape.rs`).
+//! Each listed test counts by its newest eligible record after any `reset_on_change` boundary.
+//! With `same_commit: "fail_wins"`, a failure in any record of that commit decides. Skip and todo
+//! count only in a recorded `record_results` report, and identical repeats update `receipt_us`.
 #[path = "ac_tests_boundary.rs"]
 mod boundary;
 use crate::result_shape::ResultShape;
@@ -81,73 +71,93 @@ pub struct CriterionStatus {
     pub tests: Vec<TestStatus>,
 }
 
-fn test_status(
+/// Pre-sorted report lookup table so batch status computations index `reports` once instead of
+/// cloning and sorting all workspace reports for each test evaluation.
+pub struct ReportIndex<'a> {
+    by_id: std::collections::HashMap<i64, (usize, &'a Report)>,
+}
+
+impl<'a> ReportIndex<'a> {
+    pub fn new(reports: &'a [Report]) -> Self {
+        let mut ordered: Vec<&'a Report> = reports.iter().collect();
+        ordered.sort_by(|a, b| {
+            b.order
+                .cmp(&a.order)
+                .then(b.received_us.cmp(&a.received_us))
+        });
+        let mut by_id = std::collections::HashMap::with_capacity(ordered.len());
+        for (rank, report) in ordered.into_iter().enumerate() {
+            by_id.entry(report.id).or_insert((rank, report));
+        }
+        Self { by_id }
+    }
+}
+
+fn not_run(address: &str) -> TestStatus {
+    TestStatus {
+        address: address.into(),
+        status: "not_run".into(),
+        commit: None,
+        message: None,
+        status_name: None,
+        fields: None,
+        order: None,
+        row: None,
+    }
+}
+
+fn test_status_indexed(
     address: &str,
-    reports: &[Report],
+    boundary: Boundary,
+    index: &ReportIndex<'_>,
     all: &[(i64, TestResult)],
     rules: &ResultShape,
 ) -> TestStatus {
-    let counts_skips = |id: i64| reports.iter().any(|r| r.id == id && r.recorded);
-    let results: Vec<(i64, TestResult)> = all
-        .iter()
-        .filter(|(id, r)| counts_skips(*id) || !matches!(r.status.as_str(), "skipped" | "todo"))
-        .cloned()
-        .collect();
-    let results = results.as_slice();
-    let ran = |report: &Report| {
-        results
-            .iter()
-            .any(|(id, r)| *id == report.id && r.address == address)
+    if all.is_empty() || boundary == Boundary::Unreadable {
+        return not_run(address);
+    }
+    let eligible = |r: &Report| match boundary {
+        Boundary::None => true,
+        Boundary::After(at) => r.receipt_us > at,
+        Boundary::Unreadable => false,
     };
-    let mut ordered: Vec<&Report> = reports.iter().collect();
-    ordered.sort_by(|a, b| {
-        b.order
-            .cmp(&a.order)
-            .then(b.received_us.cmp(&a.received_us))
-    });
-    // The rank of a report: 0 is the newest.
-    let rank = |id: i64| ordered.iter().position(|r| r.id == id);
-    let Some(deciding) = ordered.iter().copied().find(|r| ran(r)) else {
-        return TestStatus {
-            address: address.into(),
-            status: "not_run".into(),
-            commit: None,
-            message: None,
-            status_name: None,
-            fields: None,
-            order: None,
-            row: None,
-        };
-    };
-    let same_commit: Vec<&Report> = reports
+    let candidates: Vec<(usize, &Report, &TestResult)> = all
         .iter()
-        .filter(|r| match rules.same_commit.as_str() {
-            // A record without a commit is a commit of its own.
-            "fail_wins" if !deciding.commit.is_empty() => r.commit == deciding.commit,
-            _ => r.id == deciding.id,
+        .filter(|(_, r)| r.address == address)
+        .filter_map(|(id, r)| {
+            let &(rank, report) = index.by_id.get(id)?;
+            let counts = report.recorded || !matches!(r.status.as_str(), "skipped" | "todo");
+            (eligible(report) && counts).then_some((rank, report, r))
         })
         .collect();
-    // The rows of the test, the newest report first.
-    let mut rows: Vec<(i64, &TestResult)> = results
-        .iter()
-        .filter(|(id, r)| r.address == address && same_commit.iter().any(|report| report.id == *id))
-        .map(|(id, r)| (*id, r))
+    let Some(&(_, deciding, _)) = candidates.iter().min_by_key(|(rank, _, _)| *rank) else {
+        return not_run(address);
+    };
+    // The rows of the test from eligible reports of the deciding commit, newest report first.
+    let mut rows: Vec<(usize, i64, &TestResult)> = candidates
+        .into_iter()
+        .filter(|(_, report, _)| match rules.same_commit.as_str() {
+            // A record without a commit is a commit of its own.
+            "fail_wins" if !deciding.commit.is_empty() => report.commit == deciding.commit,
+            _ => report.id == deciding.id,
+        })
+        .map(|(rank, report, r)| (rank, report.id, r))
         .collect();
-    rows.sort_by_key(|(id, _)| rank(*id));
+    rows.sort_by_key(|(rank, _, _)| *rank);
     // A failure of any record of the commit decides. Else the worst case of the deciding
     // record decides: an older skip or todo never hides a newer result.
-    let own = rows.iter().filter(|(id, _)| *id == deciding.id);
-    let status = if rows.iter().any(|(_, r)| r.status == "fail") {
+    let own = rows.iter().filter(|(_, id, _)| *id == deciding.id);
+    let status = if rows.iter().any(|(_, _, r)| r.status == "fail") {
         "fail"
     } else {
         ["skipped", "todo"]
             .into_iter()
-            .find(|s| own.clone().any(|(_, r)| r.status == *s))
+            .find(|s| own.clone().any(|(_, _, r)| r.status == *s))
             .unwrap_or("pass")
     };
     // The newest row with the decided status gives the message, the status name and the fields.
-    let (report, row) = match rows.into_iter().find(|(_, r)| r.status == status) {
-        Some((id, r)) => (Some(id), Some(r)),
+    let (report, row) = match rows.into_iter().find(|(_, _, r)| r.status == status) {
+        Some((_, id, r)) => (Some(id), Some(r)),
         None => (None, None),
     };
     TestStatus {
@@ -178,24 +188,26 @@ pub fn criterion_status(
     results: &[(i64, TestResult)],
     rules: &ResultShape,
 ) -> CriterionStatus {
+    let index = ReportIndex::new(reports);
+    criterion_status_indexed(tests, draft, boundary, &index, results, rules)
+}
+
+pub fn criterion_status_indexed(
+    tests: &[String],
+    draft: bool,
+    boundary: Boundary,
+    index: &ReportIndex<'_>,
+    results: &[(i64, TestResult)],
+    rules: &ResultShape,
+) -> CriterionStatus {
     let boundary = if rules.reset_on_change {
         boundary
     } else {
         Boundary::None
     };
-    let eligible: Vec<Report> = reports
-        .iter()
-        .filter(|r| match boundary {
-            Boundary::None => true,
-            Boundary::After(at) => r.receipt_us > at,
-            Boundary::Unreadable => false,
-        })
-        .cloned()
-        .collect();
-    let reports = eligible.as_slice();
     let statuses: Vec<TestStatus> = tests
         .iter()
-        .map(|t| test_status(t, reports, results, rules))
+        .map(|t| test_status_indexed(t, boundary, index, results, rules))
         .collect();
     // After a change, a draft list is decided when every listed test has an eligible result.
     let decided_after_change =

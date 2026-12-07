@@ -3,7 +3,12 @@ use serde_json::json;
 fn parse_default(
     args: &serde_json::Value,
 ) -> anyhow::Result<(String, Vec<crate::ac_tests::TestResult>)> {
-    super::parse(args, &crate::test_rules::legacy(), &Default::default())
+    super::parse(
+        args,
+        &crate::test_rules::legacy(),
+        &Default::default(),
+        None,
+    )
 }
 
 #[test]

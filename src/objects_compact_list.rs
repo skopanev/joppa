@@ -40,10 +40,12 @@ pub async fn compact_list(
     let archived = all_versions || filter.archived();
     let bound = crate::node_filter::bind(&*conn, &workspace, filter, true, archived).await?;
     let query = format!(
-        "SELECT x.address,x.title,x.tone,x.total,x.assignee,x.present
-        FROM (SELECT o.address,o.title,{tone} AS tone,count(*) OVER() AS total,o.document->'data'->>'assignee' AS assignee,o.present FROM joppa.objects o
+        "SELECT o.address,o.title,{tone} AS tone,p.total,o.document->'data'->>'assignee' AS assignee,o.present
+        FROM (SELECT x.address,x.total FROM (SELECT o.address,count(*) OVER() AS total FROM joppa.objects o
             WHERE o.workspace=$1 AND (o.present OR $12) AND {clause}) x
-        WHERE x.address>$10 ORDER BY x.address LIMIT $11",
+            WHERE x.address>$10 ORDER BY x.address LIMIT $11) p
+        JOIN joppa.objects o ON o.workspace=$1 AND o.address=p.address
+        ORDER BY o.address",
         tone = crate::node_filter::TONE,
         clause = bound.clause(2),
     );

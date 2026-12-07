@@ -38,9 +38,17 @@ struct Outcome {
     extra: serde_json::Map<String, Value>,
 }
 
+/// Upper bound on results in one direct HTTP `POST /api/write` upload.
+pub const BULK_MAX_RESULTS: usize = 10_000;
+
 /// Check the input against the test rules and turn it into stored results. Nothing is
 /// written here.
-fn parse(args: &Value, shape: &ResultShape, refs: &Refs) -> Result<(String, Vec<TestResult>)> {
+fn parse(
+    args: &Value,
+    shape: &ResultShape,
+    refs: &Refs,
+    max_results: Option<usize>,
+) -> Result<(String, Vec<TestResult>)> {
     let mut input = args.clone();
     if let Some(map) = input.as_object_mut() {
         map.remove("workspace");
@@ -67,10 +75,10 @@ fn parse(args: &Value, shape: &ResultShape, refs: &Refs) -> Result<(String, Vec<
         !record.results.is_empty(),
         "results must name at least one test"
     );
+    let cap = max_results.map_or(shape.max_results, |m| m.max(shape.max_results));
     ensure!(
-        record.results.len() <= shape.max_results,
-        "a record has at most {} results",
-        shape.max_results
+        record.results.len() <= cap,
+        "a record has at most {cap} results"
     );
     let mut results = Vec::with_capacity(record.results.len());
     for outcome in record.results {
@@ -95,6 +103,26 @@ pub async fn record_results(
     workspace: &str,
     actor: &str,
     args: &Value,
+) -> Result<Value> {
+    record_results_with_max(pool, workspace, actor, args, None).await
+}
+
+/// Store up to `BULK_MAX_RESULTS` outcomes in one atomic HTTP write-key call.
+pub async fn record_results_bulk(
+    pool: &Pool,
+    workspace: &str,
+    actor: &str,
+    args: &Value,
+) -> Result<Value> {
+    record_results_with_max(pool, workspace, actor, args, Some(BULK_MAX_RESULTS)).await
+}
+
+async fn record_results_with_max(
+    pool: &Pool,
+    workspace: &str,
+    actor: &str,
+    args: &Value,
+    max_results: Option<usize>,
 ) -> Result<Value> {
     let name = workspace;
     // A dry run reads only: it takes no writer turn and no write lock.
@@ -145,7 +173,7 @@ pub async fn record_results(
             refs.insert(field.name.clone(), ids);
         }
     }
-    let (commit, results) = parse(args, &shape, &refs)?;
+    let (commit, results) = parse(args, &shape, &refs, max_results)?;
     // Each result binds to its test node. A name with no present test node is unbound.
     let count = results.len();
     let (results, unbound) = super::record_bind::bind(&*tx, &workspace, results).await?;

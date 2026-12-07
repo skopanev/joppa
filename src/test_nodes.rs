@@ -39,9 +39,13 @@ pub fn kinds(w: &Workspace) -> Vec<String> {
 
 /// True when the object is a test node.
 pub fn is_test(w: &Workspace, address: &str) -> bool {
-    w.objects
-        .get(address)
-        .is_some_and(|o| kinds(w).contains(&o.kind))
+    let Some(o) = w.objects.get(address) else {
+        return false;
+    };
+    match w.tree_schema.last() {
+        Some(s) => s.types.get(&o.kind).is_some_and(|t| t.role == ROLE),
+        None => kinds(w).contains(&o.kind),
+    }
 }
 
 /// The names of the present test nodes under each parent, in address order.

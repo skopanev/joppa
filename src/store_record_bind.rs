@@ -63,36 +63,42 @@ pub(super) async fn bind(
         .iter()
         .map(|row| row.get(0))
         .collect();
-    // The present test nodes with each name as the title.
+    // Only names not already bound by address or public item ID need title probes.
+    let unmatched: Vec<&String> = names
+        .iter()
+        .filter(|n| !present.contains(&wanted[*n]))
+        .collect();
     let mut titled: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for row in client
-        .query(
-            "SELECT o.title,o.address FROM unnest($2::text[]) n JOIN joppa.objects o ON o.workspace=$1 AND o.title=n AND o.present AND o.kind=ANY($3) ORDER BY o.address",
-            &[&workspace, &names, &kinds],
-        )
-        .await?
-    {
-        titled.entry(row.get(0)).or_default().push(row.get(1));
-    }
-    // The present test nodes with each name as an earlier title, from the GIN index of the
-    // section former_test_titles.
-    for row in client
-        .query(
-            "SELECT n,o.address FROM unnest($2::text[]) n JOIN joppa.state_entries s ON s.section='former_test_titles' AND s.value @> jsonb_build_array(n) AND s.workspace=$1 JOIN joppa.objects o ON o.workspace=$1 AND o.address=s.key AND o.present AND o.kind=ANY($3)",
-            &[&workspace, &names, &kinds],
-        )
-        .await?
-    {
-        let nodes = titled.entry(row.get(0)).or_default();
-        let address: String = row.get(1);
-        if !nodes.contains(&address) {
-            nodes.push(address);
-            nodes.sort();
+    if !unmatched.is_empty() {
+        for row in client
+            .query(
+                "SELECT o.title,o.address FROM unnest($2::text[]) n JOIN joppa.objects o ON o.workspace=$1 AND o.title=n AND o.present AND o.kind=ANY($3) ORDER BY o.address",
+                &[&workspace, &unmatched, &kinds],
+            )
+            .await?
+        {
+            titled.entry(row.get(0)).or_default().push(row.get(1));
+        }
+        // The present test nodes with each name as an earlier title, from the GIN index of the
+        // section former_test_titles.
+        for row in client
+            .query(
+                "SELECT n,o.address FROM unnest($2::text[]) n JOIN joppa.state_entries s ON s.section='former_test_titles' AND s.value @> jsonb_build_array(n) AND s.workspace=$1 JOIN joppa.objects o ON o.workspace=$1 AND o.address=s.key AND o.present AND o.kind=ANY($3)",
+                &[&workspace, &unmatched, &kinds],
+            )
+            .await?
+        {
+            let nodes = titled.entry(row.get(0)).or_default();
+            let address: String = row.get(1);
+            if !nodes.contains(&address) {
+                nodes.push(address);
+                nodes.sort();
+            }
         }
     }
-    let left: Vec<&String> = names
-        .iter()
-        .filter(|n| !present.contains(&wanted[*n]) && !titled.contains_key(*n))
+    let left: Vec<&String> = unmatched
+        .into_iter()
+        .filter(|n| !titled.contains_key(*n))
         .collect();
     let matched = matched(client, workspace, &kinds, &left).await?;
     // An address or a public item ID binds one node. A title binds every node with it. Then
