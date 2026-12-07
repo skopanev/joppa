@@ -59,8 +59,16 @@ pub async fn find_with(
     check(query, limit)?;
     // Authorization precedes any query embedding or provider traffic.
     let home = super::search::current(pool, workspace, Some(actor)).await?;
-    let mut scope = vec![home.clone()];
-    if flags.all_workspaces {
+    let scope = scope(pool, actor, home, flags.all_workspaces).await?;
+    let words = (query, Within::Filter(filter), limit, flags);
+    rank(pool, Some(actor), &scope, words, embedder).await
+}
+
+/// The workspaces of a search: `home` first, and with `all` each other workspace that the
+/// actor can read, with its search rows brought up to its journal.
+async fn scope(pool: &Pool, actor: &str, home: String, all: bool) -> Result<Vec<String>> {
+    let mut scope = vec![home];
+    if all {
         let listed = super::list(pool, actor).await?;
         for item in listed.as_array().into_iter().flatten() {
             let Some(id) = item["id"].as_str() else {
@@ -73,8 +81,7 @@ pub async fn find_with(
             }
         }
     }
-    let words = (query, Within::Filter(filter), limit, flags);
-    rank(pool, Some(actor), &scope, words, embedder).await
+    Ok(scope)
 }
 
 /// The search of a read key: no actor, and only the addresses of `within` are candidates. It
@@ -165,6 +172,9 @@ mod reply;
 use reply::answer;
 #[path = "search_candidates.rs"]
 mod candidates;
+#[path = "search_similar.rs"]
+mod similar_search;
+pub use similar_search::{score, similar};
 #[path = "search_excerpt.rs"]
 mod excerpt_text;
 use excerpt_text::{EXCERPT, LEAN_EXCERPT, excerpt};

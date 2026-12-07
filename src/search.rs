@@ -230,4 +230,4 @@ pub(super) async fn current(pool: &Pool, workspace: &str, actor: Option<&str>) -
     Ok(workspace)
 }
 
-pub use super::search_query::{Flags, find, find_with};
+pub use super::search_query::{Flags, find, find_with, similar};

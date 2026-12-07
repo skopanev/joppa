@@ -16,7 +16,7 @@ pub(super) fn list() -> Vec<Value> {
             "joppa_search",
             "Search objects (help: search).",
             schemas::search(),
-            json!(["query"]),
+            json!([]),
         ),
         tool(
             "joppa_tree",

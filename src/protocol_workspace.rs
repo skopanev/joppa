@@ -21,8 +21,9 @@ const TOOLS: [&str; 11] = [
 ];
 
 /// The keys that can hold a public item ID, which names its own workspace.
-const ID_KEYS: [&str; 6] = [
+const ID_KEYS: [&str; 7] = [
     "address",
+    "similar_to",
     "parent",
     "target",
     "related_to",
@@ -129,8 +130,11 @@ pub(super) async fn with_workspace(
         return Ok(None);
     }
     let ids = collect_item_ids(a, &ID_KEYS);
-    // A search of every workspace starts from the first of them.
-    let all = name == "joppa_search" && a["all_workspaces"] == true;
+    // A search of every workspace starts from the first of them. A similar_to search starts
+    // from the workspace of its node, so it never takes the first workspace by chance.
+    let all = name == "joppa_search"
+        && a["all_workspaces"] == true
+        && a.get("similar_to").is_none_or(Value::is_null);
     out["workspace"] = match (ids.is_empty(), all) {
         (false, _) => json!(store::item_workspace(pool, actor, &ids).await?),
         (true, all) => json!(only_workspace(pool, actor, all).await?),

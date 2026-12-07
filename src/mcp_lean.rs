@@ -98,9 +98,9 @@ pub fn search_fields(args: &Value) -> anyhow::Result<Option<Vec<String>>> {
     Ok(Some(fields))
 }
 
-/// A search page: no index counters, and each hit names itself by its address. A hit has no
-/// score. With `fields` it gives only its address and the named keys; without them it gives
-/// no status.
+/// A search page: no index counters, and each hit names itself by its address. A hit of a
+/// query has no score, a hit of similar_to keeps it. With `fields` a hit gives only its
+/// address, its score and the named keys. Without them it gives no status.
 fn search(reply: &mut Value, args: &Value, rev: u32) {
     drop_keys(reply, &["embedded", "indexed", "mode", "semantic_status"]);
     let fields = search_fields(args).ok().flatten();
@@ -108,13 +108,17 @@ fn search(reply: &mut Value, args: &Value, rev: u32) {
         if let (Some(kind), Some(id)) = (item["kind"].as_str(), item["id"].as_str()) {
             item["address"] = json!(format!("{kind}:{id}"));
         }
-        drop_keys(item, &["kind", "id", "score"]);
+        drop_keys(item, &["kind", "id"]);
+        if args.get("similar_to").is_none_or(Value::is_null) {
+            drop_keys(item, &["score"]);
+        }
         drop_value(item, &["archived", "historical", "exact_id"], &json!(false));
         match &fields {
             Some(fields) => {
                 if let Some(map) = object(item) {
                     map.retain(|key, _| {
-                        ["address", "workspace"].contains(&key.as_str()) || fields.contains(key)
+                        ["address", "workspace", "score"].contains(&key.as_str())
+                            || fields.contains(key)
                     });
                 }
             }

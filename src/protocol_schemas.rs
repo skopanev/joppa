@@ -92,6 +92,8 @@ pub(super) fn search() -> Value {
         json!({
             "workspace": str_type(),
             "query": str_type(),
+            "similar_to": str_type(),
+            "min_score": {"type":"number","minimum":0,"maximum":1},
             "limit": {"type":"integer","minimum":1,"maximum":25},
             "cursor": str_type(),
             "all_versions": bool_type(),

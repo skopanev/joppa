@@ -10,11 +10,39 @@ A copied public ID or an address as `query` gives only that object, with `exact_
 {"workspace":"product","query":"restore a subscription after signing in","kind":"requirement","limit":10}
 ```
 
-`workspace` and `query` are required. The [node filters](read-contract.md#node-filters)
+`workspace` and one of `query` or `similar_to` are required. The [node filters](read-contract.md#node-filters)
 of `joppa_objects` (`parent`, `depth`, `kind`, `status`, `owner`, `assignee`,
 `data`) narrow the results, `total` and the cursor. The limit is 1–50,
 default 10. A query is 1–2,000 characters. A copied system ID, also an old prefix
 alias, matches directly and ranks first.
+
+## Similar nodes
+
+`similar_to` takes the address, an old alias or the public item ID of one live node of
+any type. The search gives the live nodes whose vectors are nearest to the vector of
+that node. It is the same search without words, so you do not write a query.
+
+```json
+{"workspace":"product","similar_to":"ac:ohb6iszl","kind":"ac","min_score":0.75}
+```
+
+- The node itself and archived nodes are not results.
+- `score` is the cosine likeness: 1 minus the cosine distance, from 0 to 1, with 4
+  digits. A result gives `address`, `title` and `score`.
+- `fields: []` gives only `address` and `score`. A list of `title`, `excerpt`,
+  `revision` and `status` gives `address`, `score` and the named keys.
+- `all_workspaces: true` also reads each other workspace that you can read, and each
+  result then gives its `workspace`.
+- `min_score` (0 to 1, default 0) removes each result with a lower score.
+- The results sort by score, the highest first, then by address.
+- The limit is 1 to 25, default 25. `cursor` reads the next page.
+- The node filters, such as `kind`, `parent` and `status`, narrow the results.
+- A new node without a stored vector gets one from the provider at once. When the
+  provider does not answer in 4 seconds, the server refuses the search. Retry later.
+- The server refuses `query` together with `similar_to`, a request without both,
+  `min_score` without `similar_to`, and `similar_to` with `all_versions`.
+
+A score is a likeness of text. It is not proof that two nodes describe the same work.
 
 ## Scope
 

@@ -177,7 +177,10 @@ async fn execute_key_write(
             return reply(StatusCode::BAD_REQUEST, "operations must be a JSON array");
         };
         if !(1..=100).contains(&len) {
-            return reply(StatusCode::BAD_REQUEST, "operations requires 1 to 100 items");
+            return reply(
+                StatusCode::BAD_REQUEST,
+                "operations requires 1 to 100 items",
+            );
         }
         if let Err(e) = joppa::batch_defaults::apply(&payload["defaults"], &mut raw_ops) {
             return reply(StatusCode::BAD_REQUEST, e);

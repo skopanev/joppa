@@ -16,7 +16,7 @@ const EMBEDDED: &str = "embedding IS NOT NULL AND embedding_profile=$2";
 
 /// The filter of the rows of one table alias: `$flag` is true when a filter can drop a row,
 /// and the clause of the node filters starts at `$first`.
-fn keep(alias: &str, flag: usize, bound: &Bound, first: usize) -> String {
+pub(super) fn keep(alias: &str, flag: usize, bound: &Bound, first: usize) -> String {
     format!(
         "(NOT ${flag}::boolean OR EXISTS(SELECT 1 FROM joppa.objects o WHERE o.workspace={alias}.workspace AND o.address={alias}.kind||':'||{alias}.local_id AND {}))",
         bound.clause(first)
