@@ -63,6 +63,17 @@ impl<'a> Prune<'a> {
         }
     }
 
+    /// True when every boundary of `address` has a counted row at least as new as `newest`.
+    /// A row of an older report with an older commit can then decide nothing.
+    pub(super) fn decided(&self, address: &str, newest: Key) -> bool {
+        self.boundaries.get(address).is_some_and(|all| {
+            (0..all.len()).all(|index| {
+                let slot = (address.to_owned(), None, index);
+                self.best.get(&slot).is_some_and(|best| *best >= newest)
+            })
+        })
+    }
+
     /// True when the row of `report` for `address` can still decide a status.
     pub(super) fn keep(
         &mut self,

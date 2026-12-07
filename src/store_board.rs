@@ -40,6 +40,8 @@ pub(super) async fn project_selected(
     previous: Option<&Workspace>,
     selected: Option<std::collections::BTreeSet<String>>,
 ) -> Result<()> {
+    // The reports of earlier records join this projection (record_pending.rs).
+    let pending = super::record_pending::take(client, workspace).await?;
     super::state_rows::project(client, workspace, state, previous).await?;
     let summary = super::state_rows::changed_summaries(state, selected.as_ref());
     if let Some(summaries) = summary.as_object() {
@@ -111,6 +113,7 @@ pub(super) async fn project_selected(
                     Command::RecordReport(op) => Some(op.report),
                     _ => None,
                 })
+                .chain(pending)
                 .collect();
             let before = position - events.len() as u64;
             super::objects::update_status_projection(

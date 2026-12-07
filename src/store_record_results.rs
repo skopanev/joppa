@@ -125,6 +125,8 @@ async fn record_results_with_max(
     max_results: Option<usize>,
 ) -> Result<Value> {
     let name = workspace;
+    // The bulk HTTP record replies before its statuses (record_pending.rs).
+    let defer = max_results.is_some();
     // A dry run reads only: it takes no writer turn and no write lock.
     let dry = args["dry_run"] == true;
     // The writers of one workspace wait here, so they hold at most 1 connection.
@@ -212,10 +214,12 @@ async fn record_results_with_max(
         )
         .await?;
         let (position, kept) =
-            super::record_report::record_report(&*tx, &workspace, actor, event(id, true)).await?;
+            super::record_report::record_report(&*tx, &workspace, actor, event(id, true), defer)
+                .await?;
         tx.commit().await?;
-        if let Some(kept) = kept {
-            kept.keep();
+        kept.into_iter().for_each(state_cache::Kept::keep);
+        if defer {
+            super::record_pending::pour(pool, &workspace);
         }
         return Ok(
             json!({"record": id, "commit": commit, "tests": count, "replayed": true, "actor": actor, "position": position, "unbound": unbound}),
@@ -228,10 +232,12 @@ async fn record_results_with_max(
         tx.execute(sql, &[&id, &part]).await?;
     }
     let (position, kept) =
-        super::record_report::record_report(&*tx, &workspace, actor, event(id, false)).await?;
+        super::record_report::record_report(&*tx, &workspace, actor, event(id, false), defer)
+            .await?;
     tx.commit().await?;
-    if let Some(kept) = kept {
-        kept.keep();
+    kept.into_iter().for_each(state_cache::Kept::keep);
+    if defer {
+        super::record_pending::pour(pool, &workspace);
     }
     Ok(
         json!({"record": id, "commit": commit, "tests": count, "replayed": false, "actor": actor, "position": position, "unbound": unbound}),

@@ -63,10 +63,17 @@ pub(super) async fn bind(
         .iter()
         .map(|row| row.get(0))
         .collect();
-    // Only names not already bound by address or public item ID need title probes.
+    // Only names not already bound by address or public item ID need title probes. A name in
+    // the form of a test node address, such as the address of an archived test node, is no
+    // title and no match_field value, so it skips the probes and stays unbound.
+    let address_form = |n: &str| {
+        n.split_once(':').is_some_and(|(kind, id)| {
+            kinds.iter().any(|k| k == kind) && !id.is_empty() && !n.contains(char::is_whitespace)
+        })
+    };
     let unmatched: Vec<&String> = names
         .iter()
-        .filter(|n| !present.contains(&wanted[*n]))
+        .filter(|n| !present.contains(&wanted[*n]) && !address_form(n))
         .collect();
     let mut titled: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if !unmatched.is_empty() {

@@ -102,6 +102,8 @@ async fn api_write_nominal_records_1500_bulk_results_updates_key_write_field_and
         rec["unbound"].as_array().map(Vec::len) == Some(1499),
         "{rec}"
     );
+    // The bulk record replies before its statuses: their projection ends here.
+    joppa::store::flush_reports(&w.pool, &w.ws).await?;
     ensure!(w.object("ac:a").await?["status"]["tone"] == "green");
 
     let rev = w.object("ac:a").await?["revision"]

@@ -88,10 +88,8 @@ async fn statuses_for_criteria(
 }
 
 /// The reports of the workspace and the results of the tests of `criteria` that can still decide
-/// a status (reports_prune.rs). A large workspace has hundreds of thousands of results, so the
-/// rows stream, newest first, and each keeps only what decides a status: the report, the test,
-/// the status, the status name and the `keys` of its fields (the dimensions). `reset` is the
-/// reset_on_change rule. reports_details.rs reads the message and the fields of the deciding rows.
+/// a status (reports_prune.rs and reports_rows.rs). `reset` is the reset_on_change rule.
+/// reports_details.rs reads the message and the fields of the deciding rows.
 pub(super) async fn results_of(
     client: &impl GenericClient,
     workspace: &str,
@@ -110,31 +108,12 @@ pub(super) async fn results_of(
     }
     let reports = super::reports_cache::reports(client, workspace).await?;
     let tests: Vec<String> = tests.into_iter().collect();
-    let sql = "SELECT t.report_id,t.address,t.status,t.status_name,CASE WHEN cardinality($3::text[])>0 THEN (SELECT jsonb_object_agg(key,value) FROM jsonb_each(t.fields) WHERE key=ANY($3))::text END FROM joppa.test_results t JOIN joppa.test_reports r ON r.id=t.report_id WHERE r.workspace=$1 AND r.default_branch AND NOT r.dirty AND t.address=ANY($2) ORDER BY t.report_id DESC, t.ctid";
-    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 3] = [&workspace, &tests, &keys];
-    let rows = client.query_raw(sql, params).await?;
-    futures_util::pin_mut!(rows);
-    let mut results = vec![];
-    let mut prune = super::reports_prune::Prune::new(&reports, criteria, reset);
-    while let Some(r) = futures_util::TryStreamExt::try_next(&mut rows).await? {
-        let fields = r.get::<_, Option<String>>(4);
-        let (report, address, status): (i64, &str, &str) = (r.get(0), r.get(1), r.get(2));
-        if !prune.keep(report, address, fields.as_deref(), status) {
-            continue;
-        }
-        let result = TestResult {
-            address: r.get(1),
-            status: r.get(2),
-            duration_ms: None,
-            message: None,
-            status_name: r.get(3),
-            fields: fields.and_then(|f| serde_json::from_str(&f).ok()),
-        };
-        results.push((r.get(0), result));
-    }
-    drop(prune);
+    let results = rows::rows(client, workspace, &reports, criteria, &tests, keys, reset).await?;
     Ok((reports, results))
 }
+
+#[path = "store_reports_rows.rs"]
+mod rows;
 
 /// The status of each criterion from loaded reports and results. The manual checks decide a
 /// criterion without test nodes (manual_checks.rs).

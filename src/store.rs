@@ -46,6 +46,9 @@ mod head;
 mod history_items;
 #[path = "store_record_bind.rs"]
 mod record_bind;
+#[path = "store_record_pending.rs"]
+mod record_pending;
+pub use record_pending::flush_reports;
 #[path = "store_record_report.rs"]
 mod record_report;
 #[path = "store_remote.rs"]

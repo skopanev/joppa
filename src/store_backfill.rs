@@ -5,9 +5,9 @@ use super::*;
 /// writes by these rows, so this backfill runs before the server takes requests.
 const BOARD_STALE: &str = "b.workspace IS NULL OR b.first_view='{}'::jsonb OR NOT EXISTS(SELECT 1 FROM joppa.state_entries s WHERE s.workspace=w.id AND s.section='meta') OR NOT (b.first_view ? 'object_types') OR COALESCE(b.first_view->>'projection_version','')<>$1 OR b.position<>(SELECT COALESCE(MAX(e.position),0) FROM joppa.events e WHERE e.workspace=w.id)";
 
-/// The status projection of a workspace is from an older code version or position, or has a
-/// row without a stored value.
-const STATUS_STALE: &str = "COALESCE((b.first_view->'status_projection'->>'version')::int,0)<>$1 OR COALESCE((b.first_view->'status_projection'->>'position')::bigint,-1)<>b.position OR EXISTS(SELECT 1 FROM joppa.objects o WHERE o.workspace=w.id AND (o.test_status IS NULL OR o.rollup IS NULL))";
+/// The status projection of a workspace is from an older code version or position, has
+/// pending reports of a record, or has a row without a stored value.
+const STATUS_STALE: &str = "b.first_view ? 'pending_reports' OR COALESCE((b.first_view->'status_projection'->>'version')::int,0)<>$1 OR COALESCE((b.first_view->'status_projection'->>'position')::bigint,-1)<>b.position OR EXISTS(SELECT 1 FROM joppa.objects o WHERE o.workspace=w.id AND (o.test_status IS NULL OR o.rollup IS NULL))";
 
 pub async fn backfill_board(pool: &Pool) -> Result<usize> {
     let mut conn = pool.get().await?;
@@ -53,6 +53,8 @@ pub async fn catch_up_statuses(pool: &Pool, all: bool) -> Result<usize> {
         let tx = conn.transaction().await?;
         lock(&*tx, &id).await?;
         // Current rows that do not read, such as a damaged entry, rebuild from the journal.
+        // The full rebuild covers the pending reports of a record.
+        super::record_pending::take(&*tx, &id).await?;
         match state_rows::current(&*tx, &id).await {
             Ok((state, position)) => {
                 objects::rebuild_status_projection(&*tx, &id, &state, position).await?
