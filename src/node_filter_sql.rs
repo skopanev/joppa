@@ -28,8 +28,9 @@ pub struct Bound {
 /// The refusal of the archived tone in a read that keeps only present nodes.
 pub const ARCHIVED_REFUSAL: &str = "status purple marks archived nodes; find them with joppa_objects, or with joppa_search and all_versions";
 
-/// The descendants of $2, or the top nodes when $2 is null, within depth $3; $4 also walks
-/// below archived nodes. A child names its parent by its address or by an old alias of it.
+/// The descendants of $2, or the top nodes when $2 is null, within depth $3. $4 also walks
+/// below archived nodes. A child names its parent by its address or by an old alias of it, and
+/// a node without an alias adds no null key to the join.
 /// Each step joins the parent key by the index on objects(workspace, parent), so a step does
 /// not compare each node with each parent.
 pub const SUBTREE: &str = "WITH RECURSIVE node(address) AS (
@@ -42,12 +43,13 @@ pub const SUBTREE: &str = "WITH RECURSIVE node(address) AS (
             LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=n.address
             CROSS JOIN LATERAL (VALUES (n.address),(a.address)) k(key)
             JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key AND (c.present OR $4)
+            WHERE k.key IS NOT NULL
         UNION
         SELECT c.address,s.depth+1 FROM sub s
             LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address
             CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key)
             JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key AND (c.present OR $4)
-            WHERE $3::int IS NULL OR s.depth<$3
+            WHERE k.key IS NOT NULL AND ($3::int IS NULL OR s.depth<$3)
     ) SELECT DISTINCT address FROM sub";
 
 /// The bind of the filters without tiers. `roots` keeps only root nodes when no filter
@@ -60,31 +62,7 @@ pub(super) async fn plain(
     archived: bool,
 ) -> Result<Bound> {
     anyhow::ensure!(archived || !filter.archived(), ARCHIVED_REFUSAL);
-    // The start of the walk: multi-parent list, one parent, or the top when only depth is set.
-    let parent = match (filter.parent.as_deref(), filter.depth) {
-        (Some("*") | None, None) => None,
-        (Some("*") | None, Some(_)) => Some(None),
-        (Some(parent), _) => Some(Some(parent)),
-    };
-    let (depth, parents) = (&filter.depth, &filter.parents);
-    let key = format!("walk {workspace} {parent:?} {parents:?} {depth:?} {archived}");
-    let walk = async {
-        let rows = match parents {
-            Some(list) => {
-                let params: [&(dyn ToSql + Sync); 4] = [&workspace, list, depth, &archived];
-                client.query(super::lists::SUBTREES, &params).await?
-            }
-            None => {
-                let params: [&(dyn ToSql + Sync); 4] = [&workspace, &parent, depth, &archived];
-                client.query(SUBTREE, &params).await?
-            }
-        };
-        Ok(rows.iter().map(|row| row.get(0)).collect())
-    };
-    let set = match parents.is_some() || parent.is_some() {
-        true => Some(super::memo::cached(key, walk).await?),
-        false => None,
-    };
+    let set = Box::pin(super::lists::walk(client, workspace, filter, archived)).await?;
     let start = Kept {
         set,
         exclude: false,

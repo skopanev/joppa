@@ -2,6 +2,7 @@
 //! reads each `depends_on` edge with the state of its two nodes, the graph walk runs here
 //! (dependency_graph.rs), and one query for each tree level finds the descendants of the
 //! blocked nodes. No query has a recursive part, so the planner sees the true small sizes.
+//! The nodes of the edges come by the primary key, so the read does not scan the workspace.
 //!
 //! - A target is satisfied when it is missing, when it is archived and its type has no status
 //!   rule, when its data with the computed values contains the `done` rule of its type, or when
@@ -65,8 +66,14 @@ impl Facts {
     }
 }
 
-/// The facts of `workspace`. With `archived`, an archived node can be blocked too.
+/// The facts of `workspace`. With `archived`, an archived node can be blocked too. A read
+/// inside the memo of a list (node_filter_memo.rs) runs the SQL one time.
 pub async fn facts(client: &impl GenericClient, workspace: &str, archived: bool) -> Result<Facts> {
+    let key = format!("facts {workspace} {archived}");
+    crate::node_filter::memo::kept(key, Box::pin(read(client, workspace, archived))).await
+}
+
+async fn read(client: &impl GenericClient, workspace: &str, archived: bool) -> Result<Facts> {
     let node = |present: Option<bool>, satisfied: Option<bool>| {
         present.map(|present| Node {
             present,
@@ -122,11 +129,12 @@ static EDGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         ), nodes AS (
             SELECT o.address,o.present,CASE
                 WHEN NOT o.present THEN NOT COALESCE(t.status,false)
+                WHEN jsonb_typeof(t.done)='object' AND jsonb_strip_nulls(COALESCE(o.computed,'{{}}'::jsonb)) @> t.done THEN true
                 WHEN jsonb_typeof(t.done)='object' AND {data} @> t.done THEN true
                 WHEN COALESCE(t.status,false) THEN {tone}='green'
                 ELSE false END AS satisfied
             FROM joppa.objects o LEFT JOIN types t ON t.kind=o.kind
-            WHERE o.workspace=$1 AND o.address IN (SELECT target FROM edges UNION SELECT source FROM edges)
+            WHERE o.workspace=$1 AND o.address=ANY(ARRAY(SELECT target FROM edges UNION SELECT source FROM edges))
         )
         SELECT e.source,e.target,s.present,s.satisfied,t.present,t.satisfied
         FROM edges e LEFT JOIN nodes s ON s.address=e.source LEFT JOIN nodes t ON t.address=e.target",

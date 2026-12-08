@@ -111,7 +111,8 @@ async fn read(
             "unknown link relation"
         );
     }
-    let reply = super::object_list::read_list(
+    // The filters and the page share one memo, so the dependency facts run one time.
+    let reply = crate::node_filter::memo::scoped(Box::pin(super::object_list::read_list(
         &conn,
         workspace,
         public,
@@ -121,7 +122,7 @@ async fn read(
         scope,
         needs,
         in_relation,
-    )
+    )))
     .await?;
     conn.commit().await?;
     Ok(reply)

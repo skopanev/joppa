@@ -124,6 +124,7 @@ async fn migrate_once(pool: &Pool) -> Result<()> {
         include_str!("../migrations/084_field_changes.sql"),
         include_str!("../migrations/085_mcp_session_contracts.sql"),
         include_str!("../migrations/086_objects_fillfactor.sql"),
+        include_str!("../migrations/087_objects_autovacuum.sql"),
     ] {
         tx.batch_execute(sql).await?;
     }

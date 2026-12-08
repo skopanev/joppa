@@ -105,13 +105,9 @@ pub(super) async fn narrow(
     let Some(wanted) = filter.blocked else {
         return Ok(kept);
     };
-    let key = format!("blocked {workspace} {archived}");
-    let read = async {
-        Ok(crate::dependency_sql::facts(client, workspace, archived)
-            .await?
-            .blocked)
-    };
-    let blocked = crate::node_filter::memo::cached(key, read).await?;
+    let blocked = crate::dependency_sql::facts(client, workspace, archived)
+        .await?
+        .blocked;
     Ok(match wanted {
         true => kept.keep(blocked),
         false => kept.skip(blocked),
