@@ -1,7 +1,7 @@
 //! Shared node filters for `joppa_objects`, `joppa_search`, `/objects`, and `/search`.
 //! `parent`, `kind`, `status`, `owner`, and `assignee` accept one string or a list of strings.
 //! `assignee: ""` keeps unassigned nodes. `data`, `data_any`, `data_all`, `data_none`, `changed`,
-//! `empty`, `filled`, `blocked`, `has_tests`, `comment_prefix`, and `tiers` compose on alias `o`.
+//! `range`, `empty`, `filled`, `blocked`, `has_tests`, `comment_prefix` and `tiers` compose on `o`.
 use crate::status_colors::STATUS_TONES;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
@@ -18,7 +18,7 @@ pub(crate) mod memo;
 mod sets;
 #[path = "node_filter_sql.rs"]
 mod sql;
-pub use fields::{Changed, journal_time};
+pub use fields::{Changed, Range, journal_time};
 pub use sets::DataSets;
 use sets::list;
 pub use sql::{ASSIGNEE, Bound, Kept, Ranks, SUBTREE, TONE, bind, kept_by_sets};
@@ -49,8 +49,9 @@ pub struct NodeFilter {
     /// True keeps the blocked nodes, false the nodes that are not blocked.
     pub blocked: Option<bool>,
     pub sets: DataSets,
-    /// The last change of a field, and the fields without and with a value (node_filter_fields.rs).
+    /// The last change of a field, the bounds of fields, and the fields without and with a value.
     pub changed: Option<Changed>,
+    pub range: Option<Vec<Range>>,
     pub empty: Option<Vec<Vec<String>>>,
     pub filled: Option<Vec<Vec<String>>>,
     pub children: children::Children,
@@ -140,6 +141,7 @@ impl NodeFilter {
             blocked: flag("blocked")?,
             sets: DataSets::parse(a)?,
             changed: fields::changed(a)?,
+            range: fields::ranges(a)?,
             empty: fields::paths(a, "empty")?,
             filled: fields::paths(a, "filled")?,
             children: children::Children::parse(a)?,
@@ -190,6 +192,7 @@ impl NodeFilter {
             || self.blocked.is_some()
             || self.sets.is_set()
             || self.changed.is_some()
+            || self.range.is_some()
             || self.empty.is_some()
             || self.filled.is_some()
             || !self.children.is_empty()

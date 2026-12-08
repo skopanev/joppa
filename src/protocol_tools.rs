@@ -87,7 +87,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_batch",
-            "Run 1-100 ops atomically ($ref: label/id|address|saved_revision).",
+            "Run 1-100 ops ($ref: label/id|address).",
             json!({
                 "workspace":str_type(),
                 "request_id":str_type(),
@@ -108,7 +108,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_help",
-            "Read help section, op shape, or type examples (empty: TOC).",
+            "Read help section, op, or type examples.",
             json!({
                 "workspace":str_type(),
                 "section":{"type":"string","enum":["operations","writing","objects","search","process","examples"]},

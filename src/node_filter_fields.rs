@@ -7,6 +7,8 @@
 //! - `empty` [paths] keeps the nodes where each field is absent, null, "", [] or {}. `filled`
 //!   keeps the nodes where each field has another value, so 0 and false are values. A path is
 //!   a field name or a dotted path such as `a.b`. The data has the computed fields too.
+//! - `range` keeps the nodes whose field value is within string or number bounds
+//!   (node_filter_range.rs).
 use super::Kept;
 use super::sets::field_name;
 use anyhow::{Context, Result, bail, ensure};
@@ -15,7 +17,11 @@ use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
 
-/// The bounds of `changed` with their SQL operators.
+#[path = "node_filter_range.rs"]
+mod range;
+pub use range::{Range, ranges};
+
+/// The bounds of `changed` and `range` with their SQL operators.
 const BOUNDS: [(&str, &str); 4] = [("gt", ">"), ("gte", ">="), ("lt", "<"), ("lte", "<=")];
 /// The refusal of a malformed `changed`.
 const CHANGED: &str = "changed takes field and at least one of gt, gte, lt and lte with an RFC 3339 time, e.g. {\"field\":\"stage\",\"gte\":\"2026-12-01T00:00:00Z\"}";
@@ -90,8 +96,8 @@ pub fn paths(a: &Value, name: &str) -> Result<Option<Vec<Vec<String>>>> {
     keys.iter().map(path).collect::<Result<_>>().map(Some)
 }
 
-/// The nodes that `changed`, `empty` and `filled` keep within `kept`. `kinds` narrows each
-/// read to the index of the types.
+/// The nodes that `changed`, `range`, `empty` and `filled` keep within `kept`. `kinds`
+/// narrows each read to the index of the types.
 pub(super) async fn narrow(
     client: &impl GenericClient,
     workspace: &str,
@@ -116,6 +122,7 @@ pub(super) async fn narrow(
         let rows = client.query(&sql, &params).await?;
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
     }
+    kept = range::narrow(client, workspace, filter, archived, kept).await?;
     let (empty, filled) = (
         filter.empty.iter().flatten(),
         filter.filled.iter().flatten(),

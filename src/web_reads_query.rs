@@ -44,6 +44,8 @@ pub(in crate::web) struct ObjectQuery {
     pub(in crate::web) data_none: Option<String>,
     /// The JSON object of changed, and the keys of empty and filled (node_filter_fields.rs).
     pub(in crate::web) changed: Option<String>,
+    /// The JSON object of range (node_filter_range.rs).
+    pub(in crate::web) range: Option<String>,
     pub(in crate::web) empty: Option<String>,
     pub(in crate::web) filled: Option<String>,
     pub(in crate::web) has_child: Option<String>,
@@ -74,6 +76,7 @@ impl ObjectQuery {
             ("data_all", self.data_all.as_deref()),
             ("data_none", self.data_none.as_deref()),
             ("changed", self.changed.as_deref()),
+            ("range", self.range.as_deref()),
             ("empty", self.empty.as_deref()),
             ("filled", self.filled.as_deref()),
             ("has_child", self.has_child.as_deref()),
@@ -107,6 +110,7 @@ impl ObjectQuery {
             ("data_all", &self.data_all),
             ("data_none", &self.data_none),
             ("changed", &self.changed),
+            ("range", &self.range),
             ("empty", &self.empty),
             ("filled", &self.filled),
             ("has_child", &self.has_child),

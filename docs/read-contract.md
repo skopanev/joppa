@@ -177,6 +177,7 @@ take the same filters (`src/node_filter.rs`). All filters must match.
 | `data_any` | Nodes whose field matches at least one value, for each key. See [Set filters and tiers](#set-filters-and-tiers). |
 | `data_all` | Nodes whose list field holds every value, for each key. |
 | `data_none` | Nodes whose field matches no value of any key. A node without the field stays. |
+| `range` | Nodes whose value of each field (a name or a dotted path) is within each bound `gt`, `gte`, `lt` and `lte`, for example `{"due_date": {"gte": "2026-12-09", "lte": "2026-12-15"}}`. The bounds of a field are all non-empty strings, which compare as text in byte order, or all numbers. A missing, empty or other-typed value drops the node. HTTP takes it as JSON text. |
 | `has_child` | Nodes with a direct child that matches each of 1 to 10 filter objects. |
 | `no_child` | Nodes with no direct child that matches any of 1 to 10 filter objects. |
 | `has_parent` | Nodes whose direct parent matches each of 1 to 10 filter objects. A root never matches. A parent named by an older alias resolves. |

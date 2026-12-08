@@ -2,7 +2,8 @@
 // node filters (src/node_filter.rs) at every level of the tree. A board link can carry them in
 // its query, for example /?workspace=w&assignee=user-1&status=red: each picker
 // shows its link value, and a picker change writes its value back to the link. The schema
-// filter fields add one drop-down each (filter-fields.js).
+// filter fields add one drop-down each, and a date field adds a from and a to date input
+// (filter-fields.js).
 import {state} from 'board/state.js';
 import {E} from 'board/dom.js';
 import {notify,button} from 'board/feedback.js';
@@ -12,8 +13,8 @@ import {inputQueue} from 'board/object-types.js';
 import {rootCollectionTabs} from 'board/collections.js';
 import {commonObjectCard} from 'board/card.js';
 import {searchScope,searchRows} from 'board/search-results.js';
-import {fieldPickers} from 'board/filter-fields.js';
-export const LINK_FILTERS=['parent','depth','kind','status','owner','assignee','data'];
+import {fieldPickers,rangePickers} from 'board/filter-fields.js';
+export const LINK_FILTERS=['parent','depth','kind','status','owner','assignee','data','range'];
 export function commonObjectFilters(root,contents){
   const controls=E('div',undefined,'filter-fields');let request=0;
   const query=new URLSearchParams(location.search);const linked=Object.fromEntries(LINK_FILTERS.map(k=>[k,query.get(k)]).filter(([,v])=>v));
@@ -25,16 +26,17 @@ export function commonObjectFilters(root,contents){
   const status=picker('status','Object status',[['','All statuses']]);const markStatus=statusFilter(status);
   const pickers=[owner,assignee,status];
   const fields=fieldPickers(picker,linked.data);if(fields.parsed)delete linked.data;
+  const ranges=rangePickers(controls,linked.range);if(ranges.parsed)delete linked.range;
   // Each picker takes its link value. The other link filters show in one line.
   const take=select=>{if([...select.options].some(o=>o.value===linked[select.name])){select.value=linked[select.name];delete linked[select.name];}};
   for(const select of pickers)take(select);markStatus();
   const fromLink=E('p',undefined,'link-filters hint');
-  const showLink=()=>{const rest=Object.entries(linked);if(fields.rest())rest.push(['data',fields.rest()]);fromLink.textContent=rest.map(([k,v])=>k+' = '+v).join(' · ');fromLink.hidden=!rest.length;};showLink();
+  const showLink=()=>{const rest=Object.entries(linked);if(fields.rest())rest.push(['data',fields.rest()]);if(ranges.rest())rest.push(['range',ranges.rest()]);fromLink.textContent=rest.map(([k,v])=>k+' = '+v).join(' · ');fromLink.hidden=!rest.length;};showLink();
   // The search box uses the server search of joppa_search and combines with the other filters.
   const search=E('input',undefined,'filter-search');search.type='search';search.placeholder='Search';search.setAttribute('aria-label','Search objects');controls.append(search);
   const scope=searchScope(controls,()=>update());
   const update=async()=>{const mine=++request,generation=state.loadNumber;const text=search.value.trim();
-    const params={...linked,...Object.fromEntries(pickers.filter(s=>s.value).map(s=>[s.name,s.value])),...(fields.data()?{data:fields.data()}:{})};
+    const params={...linked,...Object.fromEntries(pickers.filter(s=>s.value).map(s=>[s.name,s.value])),...(fields.data()?{data:fields.data()}:{}),...(ranges.range()?{range:ranges.range()}:{})};
     const filtering=Boolean(text||Object.keys(params).length);state.data.filterActive=filtering;
     const current=()=>mine===request&&generation===state.loadNumber&&controls.isConnected;
     contents.hidden=!filtering;const holder=E('div');contents.replaceChildren(holder);try{
@@ -54,11 +56,12 @@ export function commonObjectFilters(root,contents){
   // A picker change writes the picker values to the link and keeps the other query values.
   const relink=()=>{const next=new URLSearchParams(location.search);for(const select of pickers){if(select.value)next.set(select.name,select.value);else next.delete(select.name);}
     if(fields.parsed){if(fields.data())next.set('data',fields.data());else next.delete('data');}
+    if(ranges.parsed){if(ranges.range())next.set('range',ranges.range());else next.delete('range');}
     history.replaceState(history.state,'',location.pathname+'?'+next+location.hash);};
   state.data.filterActive=false;
   const changed=()=>{markStatus();relink();update();};
-  for(const select of [...pickers,...fields.selects])select.onchange=changed;
-  let typing;search.oninput=()=>{clearTimeout(typing);typing=setTimeout(update,250);};root.append(controls,fromLink);if(Object.keys(linked).length||fields.data()||pickers.some(s=>s.value))update();
+  for(const select of [...pickers,...fields.selects,...ranges.inputs])select.onchange=changed;
+  let typing;search.oninput=()=>{clearTimeout(typing);typing=setTimeout(update,250);};root.append(controls,fromLink);if(Object.keys(linked).length||fields.data()||ranges.range()||pickers.some(s=>s.value))update();
   return {controls};
 }
 // One page of the matches: the server search for a text, else the node list.

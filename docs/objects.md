@@ -241,6 +241,10 @@ and add `&node=ADDRESS` (an address or a public item ID) to pick one node in tha
 - `joppa_objects` filters: `kind`, `status` (`red`, `purple`, `yellow`, `orange`, `blue`,
   `green`, where `purple` keeps archived nodes), `owner`, `assignee` (`""` for unassigned),
   `data`, `not_data`, `data_any`, `data_all`, `data_none`, `changed` (`{field, gt|gte|lt|lte}`),
+  `range` (1 to 100 fields or dotted paths, each with `gt|gte|lt|lte` bounds that are all
+  non-empty strings or all numbers, for example `{"due_date":{"gte":"2026-12-09","lte":"2026-12-15"}}`:
+  a string compares as text in byte order, so a `YYYY-MM-DD` day compares as a date, and a
+  missing, empty or other-typed value drops the node),
   `empty`, `filled`, `has_child` and `no_child` (one child filter object or 1 to 10 child filter
   objects, for example `{"no_child":{"kind":"task","data_any":{"stage":["in_progress","done"]}}}`),
   `has_parent` and `no_parent` (the same form for the direct parent: `has_parent` keeps a node

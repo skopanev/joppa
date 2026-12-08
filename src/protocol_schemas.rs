@@ -31,17 +31,13 @@ fn obj_or_arr() -> Value {
 }
 
 /// Shared node filters accepted by `joppa_objects` and `joppa_search` (`src/node_filter.rs`).
-fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
-    let status = if with_status_tones {
-        json!({"type":["string","array"],"description":"red|purple|yellow|orange|blue|green"})
-    } else {
-        str_or_arr()
-    };
+/// A refusal of an unknown status names each tone. The search schema names the tone blue.
+fn node_filters(mut schema: Value) -> Value {
     let filters = json!({
         "parent": str_or_arr(),
         "depth": int_type(),
         "kind": str_or_arr(),
-        "status": status,
+        "status": str_or_arr(),
         "owner": str_or_arr(),
         "assignee": str_or_arr(),
         "data": obj_type(),
@@ -49,6 +45,7 @@ fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
         "data_all": obj_type(),
         "data_none": obj_type(),
         "changed": obj_type(),
+        "range": obj_type(),
         "empty": arr_type(),
         "filled": arr_type(),
         "has_child": obj_or_arr(),
@@ -64,52 +61,48 @@ fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
 
 /// Parameters of `joppa_objects` (kept under 1600 JSON chars total).
 pub(super) fn objects() -> Value {
-    node_filters(
-        json!({
-            "workspace": str_type(),
-            "address": str_type(),
-            "fields": {"type":"array","description":"title,revision,body,status"},
-            "limit": int_type(),
-            "cursor": str_type(),
-            "revision": int_type(),
-            "history": bool_type(),
-            "comments_cursor": str_type(),
-            "note_status": {"type":"string","enum":["unprocessed","processed"]},
-            "related_to": str_type(),
-            "relations_of": str_type(),
-            "direction": {"type":"string","enum":["outgoing","incoming"]},
-            "relation": str_type(),
-            "in_relation": str_type(),
-            "count": bool_type(),
-            "group_by": arr_type(),
-            "not_data": obj_type(),
-            "has_tests": bool_type(),
-            "comment_prefix": str_type(),
-            "blocked": bool_type(),
-            "order": str_or_arr(),
-            "tiers": arr_type(),
-            "all_versions": bool_type(),
-        }),
-        false,
-    )
+    node_filters(json!({
+        "workspace": str_type(),
+        "address": str_type(),
+        "fields": {"type":"array","description":"title,revision,body,status"},
+        "limit": int_type(),
+        "cursor": str_type(),
+        "revision": int_type(),
+        "history": bool_type(),
+        "comments_cursor": str_type(),
+        "note_status": {"type":"string","enum":["unprocessed","processed"]},
+        "related_to": str_type(),
+        "relations_of": str_type(),
+        "direction": {"type":"string","enum":["outgoing","incoming"]},
+        "relation": str_type(),
+        "in_relation": str_type(),
+        "count": bool_type(),
+        "group_by": arr_type(),
+        "not_data": obj_type(),
+        "has_tests": bool_type(),
+        "comment_prefix": str_type(),
+        "blocked": bool_type(),
+        "order": str_or_arr(),
+        "tiers": arr_type(),
+        "all_versions": bool_type(),
+    }))
 }
 
 /// Parameters of `joppa_search`.
 pub(super) fn search() -> Value {
-    node_filters(
-        json!({
-            "workspace": str_type(),
-            "query": str_type(),
-            "similar_to": str_type(),
-            "min_score": {"type":"number","minimum":0,"maximum":1},
-            "limit": {"type":"integer","minimum":1,"maximum":25},
-            "cursor": str_type(),
-            "all_versions": bool_type(),
-            "all_workspaces": bool_type(),
-            "fields": {"type":"array","description":"title,excerpt,revision,status"},
-        }),
-        true,
-    )
+    let mut schema = node_filters(json!({
+        "workspace": str_type(),
+        "query": str_type(),
+        "similar_to": str_type(),
+        "min_score": {"type":"number","minimum":0,"maximum":1},
+        "limit": {"type":"integer","minimum":1,"maximum":25},
+        "cursor": str_type(),
+        "all_versions": bool_type(),
+        "all_workspaces": bool_type(),
+        "fields": {"type":"array","description":"title,excerpt,revision,status"},
+    }));
+    schema["status"] = json!({"type":["string","array"],"description":"red..green, blue"});
+    schema
 }
 
 /// Refuse an argument outside `inputSchema.properties` of `name`. Known removed or server-owned
