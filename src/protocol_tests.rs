@@ -109,6 +109,11 @@ fn tools_list_stays_in_its_budget_and_each_property_has_a_short_description() {
         obj_props["direction"]["enum"],
         json!(["outgoing", "incoming"])
     );
+    let search_props = &tool("joppa_search")["inputSchema"]["properties"];
+    for key in ["has_child", "no_child"] {
+        assert_eq!(obj_props[key]["type"], json!(["object", "array"]));
+        assert_eq!(search_props[key]["type"], json!(["object", "array"]));
+    }
     let fields = obj_props["fields"]["description"].as_str().unwrap();
     for word in ["title", "revision", "body", "status"] {
         assert!(fields.contains(word), "{fields}");

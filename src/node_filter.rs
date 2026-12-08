@@ -6,6 +6,8 @@ use crate::status_colors::STATUS_TONES;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
+#[path = "node_filter_children.rs"]
+mod children;
 #[path = "node_filter_fields.rs"]
 mod fields;
 #[path = "node_filter_lists.rs"]
@@ -49,6 +51,7 @@ pub struct NodeFilter {
     pub changed: Option<Changed>,
     pub empty: Option<Vec<Vec<String>>>,
     pub filled: Option<Vec<Vec<String>>>,
+    pub children: children::Children,
     /// The filters of each tier, in order. A tier has no tiers.
     pub tiers: Option<Vec<NodeFilter>>,
 }
@@ -137,6 +140,7 @@ impl NodeFilter {
             changed: fields::changed(a)?,
             empty: fields::paths(a, "empty")?,
             filled: fields::paths(a, "filled")?,
+            children: children::Children::parse(a)?,
             tiers: sql::tiers(a)?,
         })
     }
@@ -186,6 +190,7 @@ impl NodeFilter {
             || self.changed.is_some()
             || self.empty.is_some()
             || self.filled.is_some()
+            || !self.children.is_empty()
             || self.tiers.is_some()
     }
 

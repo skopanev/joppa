@@ -241,7 +241,9 @@ and add `&node=ADDRESS` (an address or a public item ID) to pick one node in tha
 - `joppa_objects` filters: `kind`, `status` (`red`, `purple`, `yellow`, `orange`, `blue`,
   `green`, where `purple` keeps archived nodes), `owner`, `assignee` (`""` for unassigned),
   `data`, `not_data`, `data_any`, `data_all`, `data_none`, `changed` (`{field, gt|gte|lt|lte}`),
-  `empty`, `filled`, `has_tests`, `comment_prefix`, `blocked`, `note_status` (`unprocessed` or
+  `empty`, `filled`, `has_child` and `no_child` (one child filter object or 1 to 10 child filter
+  objects, for example `{"no_child":{"kind":"task","data_any":{"stage":["in_progress","done"]}}}`),
+  `has_tests`, `comment_prefix`, `blocked`, `note_status` (`unprocessed` or
   `processed`), `related_to`, `relations_of` (with `direction` `outgoing` or `incoming` and
   `relation`), `in_relation`, `count`, `group_by` (1 to 3 keys), `order` (`dependents desc,priority,age`),
   `tiers` (1 to 10 filter maps), `all_versions`, `revision`, `history` and `comments_cursor`.

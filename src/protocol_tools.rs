@@ -26,7 +26,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_objects",
-            "Read objects (help: objects).",
+            "Read objects.",
             schemas::objects(),
             json!([]),
         ),

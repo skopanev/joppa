@@ -26,6 +26,10 @@ fn str_or_arr() -> Value {
     json!({"type":["string","array"]})
 }
 
+fn obj_or_arr() -> Value {
+    json!({"type":["object","array"]})
+}
+
 /// Shared node filters accepted by `joppa_objects` and `joppa_search` (`src/node_filter.rs`).
 fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
     let status = if with_status_tones {
@@ -47,6 +51,8 @@ fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
         "changed": obj_type(),
         "empty": arr_type(),
         "filled": arr_type(),
+        "has_child": obj_or_arr(),
+        "no_child": obj_or_arr(),
     });
     for (name, value) in filters.as_object().into_iter().flatten() {
         schema[name] = value.clone();
@@ -60,8 +66,8 @@ pub(super) fn objects() -> Value {
         json!({
             "workspace": str_type(),
             "address": str_type(),
-            "fields": {"type":"array","description":"title,revision,body,status,relations"},
-            "limit": {"type":"integer","minimum":1,"maximum":100},
+            "fields": {"type":"array","description":"title,revision,body,status"},
+            "limit": int_type(),
             "cursor": str_type(),
             "revision": int_type(),
             "history": bool_type(),

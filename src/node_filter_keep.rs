@@ -85,6 +85,7 @@ pub(super) async fn narrow(
     }
     kept = by_sets(client, workspace, &filter.sets, archived, kept).await?;
     kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept).await?;
+    kept = crate::node_filter::children::narrow(client, workspace, filter, archived, kept).await?;
     let Some(wanted) = filter.blocked else {
         return Ok(kept);
     };

@@ -52,7 +52,7 @@ pub const SUBTREE: &str = "WITH RECURSIVE node(address) AS (
 
 /// The bind of the filters without tiers. `roots` keeps only root nodes when no filter
 /// narrows the read. `archived` also walks below archived nodes.
-async fn plain(
+pub(super) async fn plain(
     client: &impl GenericClient,
     workspace: &str,
     filter: &NodeFilter,
