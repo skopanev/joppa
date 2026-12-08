@@ -243,9 +243,16 @@ and add `&node=ADDRESS` (an address or a public item ID) to pick one node in tha
   `data`, `not_data`, `data_any`, `data_all`, `data_none`, `changed` (`{field, gt|gte|lt|lte}`),
   `empty`, `filled`, `has_child` and `no_child` (one child filter object or 1 to 10 child filter
   objects, for example `{"no_child":{"kind":"task","data_any":{"stage":["in_progress","done"]}}}`),
+  `has_parent` and `no_parent` (the same form for the direct parent: `has_parent` keeps a node
+  whose parent matches each filter, so a root never matches, and `no_parent` drops a node whose
+  parent matches any filter, so a root stays, for example
+  `{"kind":"task","has_parent":{"kind":"ac","data":{"stage":"to_implement"}}}`, at most 2 levels
+  of tree filters together),
   `has_tests`, `comment_prefix`, `blocked`, `note_status` (`unprocessed` or
   `processed`), `related_to`, `relations_of` (with `direction` `outgoing` or `incoming` and
-  `relation`), `in_relation`, `count`, `group_by` (1 to 3 keys), `order` (`dependents desc,priority,age`),
+  `relation`), `in_relation`, `count`, `group_by` (1 to 3 keys: `kind`, `status`, `owner`,
+  `assignee`, `<field>`, `data.<field>`, `parent.data.<field>` of the direct parent, or
+  `ancestor:<kind>` for the nearest ancestor of that type, null for none), `order` (`dependents desc,priority,age`),
   `tiers` (1 to 10 filter maps), `all_versions`, `revision`, `history` and `comments_cursor`.
 - `joppa_attach` attaches a 1-byte to 50-MiB file via one of `content` (UTF-8), `content_base64`,
   `url` (HTTPS GET) or `upload: true` (15-minute PUT URL), with optional `check_result` (`pass`

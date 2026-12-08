@@ -177,6 +177,10 @@ take the same filters (`src/node_filter.rs`). All filters must match.
 | `data_any` | Nodes whose field matches at least one value, for each key. See [Set filters and tiers](#set-filters-and-tiers). |
 | `data_all` | Nodes whose list field holds every value, for each key. |
 | `data_none` | Nodes whose field matches no value of any key. A node without the field stays. |
+| `has_child` | Nodes with a direct child that matches each of 1 to 10 filter objects. |
+| `no_child` | Nodes with no direct child that matches any of 1 to 10 filter objects. |
+| `has_parent` | Nodes whose direct parent matches each of 1 to 10 filter objects. A root never matches. A parent named by an older alias resolves. |
+| `no_parent` | Nodes whose direct parent matches none of 1 to 10 filter objects. A root stays. The tree filters nest at most 2 levels together and cannot set `parent`, `depth` or `tiers`. |
 | `tiers` | Nodes that match at least one of 1 to 10 filter objects. A list gives the first tier first. |
 
 ```json
@@ -286,8 +290,10 @@ without a filter, the roots. Send `parent: "*"` to count every level.
 - `count: true` gives `{"total": N}`.
 - `group_by` takes 1 to 3 keys and gives `{"total": N, "groups": [{<key>: value, ..., "count": C}]}`.
   A key is `kind`, `status` (the status tone), `owner`, `assignee`, or a data field as `<field>`
-  or `data.<field>`. A data field reads the computed fields too. Each group names its values
-  with the keys as sent.
+  or `data.<field>`. A data field reads the computed fields too. `parent.data.<field>` is that
+  field of the direct parent, and `ancestor:<kind>` is the address of the nearest ancestor of
+  that type, from the parent up. A root has neither, so both group as null. Each group names
+  its values with the keys as sent.
 - A missing value groups as null. An assignee `""` groups as null.
 - The groups come in the order of the key values, ascending, with null last.
 - HTTP takes `?count=true` and `?group_by=kind,status`.

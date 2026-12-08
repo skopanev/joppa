@@ -53,6 +53,8 @@ fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
         "filled": arr_type(),
         "has_child": obj_or_arr(),
         "no_child": obj_or_arr(),
+        "has_parent": obj_or_arr(),
+        "no_parent": obj_or_arr(),
     });
     for (name, value) in filters.as_object().into_iter().flatten() {
         schema[name] = value.clone();
@@ -60,7 +62,7 @@ fn node_filters(mut schema: Value, with_status_tones: bool) -> Value {
     schema
 }
 
-/// Parameters of `joppa_objects` (kept under 1500 JSON chars total).
+/// Parameters of `joppa_objects` (kept under 1600 JSON chars total).
 pub(super) fn objects() -> Value {
     node_filters(
         json!({

@@ -1,6 +1,10 @@
-//! Part of the node filter: `has_child` and `no_child`. Each takes one filter object or a list
-//! of 1 to 10 filter objects. `has_child` keeps nodes that have at least one direct child for
-//! each filter. `no_child` drops nodes that have a direct child for any filter.
+//! Part of the node filter: `has_child`, `no_child`, `has_parent` and `no_parent`. Each takes
+//! one filter object or a list of 1 to 10 filter objects. `has_child` keeps nodes that have at
+//! least one direct child for each filter. `no_child` drops nodes that have a direct child for
+//! any filter. `has_parent` keeps nodes whose direct parent matches each filter, so a root never
+//! matches. `no_parent` drops nodes whose direct parent matches any filter, so a root stays.
+//! A parent named by an older alias resolves through object_aliases. The filters nest at most
+//! 2 levels together.
 use super::{Kept, NodeFilter, sql};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
@@ -10,11 +14,13 @@ use tokio_postgres::types::ToSql;
 
 const MAX_LEVELS: usize = 2;
 
-/// The direct-child filters of one node filter.
+/// The direct-child and direct-parent filters of one node filter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Children {
     pub has: Option<Vec<NodeFilter>>,
     pub no: Option<Vec<NodeFilter>>,
+    pub has_parent: Option<Vec<NodeFilter>>,
+    pub no_parent: Option<Vec<NodeFilter>>,
 }
 
 impl Children {
@@ -22,32 +28,28 @@ impl Children {
         Ok(Self {
             has: items(a, "has_child")?,
             no: items(a, "no_child")?,
+            has_parent: items(a, "has_parent")?,
+            no_parent: items(a, "no_parent")?,
         })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.has.is_none() && self.no.is_none()
+        self.all().next().is_none()
+    }
+
+    /// Every nested filter object.
+    fn all(&self) -> impl Iterator<Item = &NodeFilter> {
+        let lists = [&self.has, &self.no, &self.has_parent, &self.no_parent];
+        lists.into_iter().flatten().flatten()
     }
 }
 
 fn depth(f: &NodeFilter) -> usize {
-    let sub = f
-        .children
-        .has
-        .iter()
-        .flatten()
-        .chain(f.children.no.iter().flatten());
-    sub.map(depth).max().map_or(0, |d| 1 + d)
+    f.children.all().map(depth).max().map_or(0, |d| 1 + d)
 }
 
 fn any_archived(f: &NodeFilter) -> bool {
-    f.archived()
-        || f.children
-            .has
-            .iter()
-            .flatten()
-            .chain(f.children.no.iter().flatten())
-            .any(any_archived)
+    f.archived() || f.children.all().any(any_archived)
 }
 
 fn items(a: &Value, name: &str) -> Result<Option<Vec<NodeFilter>>> {
@@ -78,16 +80,17 @@ fn items(a: &Value, name: &str) -> Result<Option<Vec<NodeFilter>>> {
         );
         ensure!(child.depth.is_none(), "{name} cannot set depth");
         ensure!(child.tiers.is_none(), "{name} cannot set tiers");
-        ensure!(
-            depth(&child) < MAX_LEVELS,
-            "child filters nest at most 2 levels"
-        );
+        let nest = match name.ends_with("child") {
+            true => "child filters nest at most 2 levels",
+            false => "parent filters nest at most 2 levels",
+        };
+        ensure!(depth(&child) < MAX_LEVELS, nest);
         out.push(child);
     }
     Ok(Some(out))
 }
 
-/// Keep or drop parent addresses according to `has_child` and `no_child`.
+/// Keep or drop addresses according to `has_child`, `no_child`, `has_parent` and `no_parent`.
 pub(super) async fn narrow(
     client: &impl GenericClient,
     workspace: &str,
@@ -101,7 +104,47 @@ pub(super) async fn narrow(
     for child in filter.children.no.iter().flatten() {
         kept = kept.skip(parents(client, workspace, child, allow_archived).await?);
     }
+    for parent in filter.children.has_parent.iter().flatten() {
+        kept = kept.keep(kids(client, workspace, parent, allow_archived).await?);
+    }
+    for parent in filter.children.no_parent.iter().flatten() {
+        kept = kept.skip(kids(client, workspace, parent, allow_archived).await?);
+    }
     Ok(kept)
+}
+
+/// The nodes whose direct parent matches `parent`, one time for each read.
+async fn kids(
+    client: &impl GenericClient,
+    workspace: &str,
+    parent: &NodeFilter,
+    allow_archived: bool,
+) -> Result<BTreeSet<String>> {
+    ensure!(
+        allow_archived || !any_archived(parent),
+        sql::ARCHIVED_REFUSAL
+    );
+    let sub_allow = allow_archived && any_archived(parent);
+    let match_archived = allow_archived && parent.archived();
+    let key =
+        format!("parent {workspace} {allow_archived} {sub_allow} {match_archived} {parent:?}");
+    let read = async {
+        let bound = Box::pin(sql::plain(client, workspace, parent, false, sub_allow)).await?;
+        let child = if allow_archived { "TRUE" } else { "c.present" };
+        let present = if match_archived { "TRUE" } else { "o.present" };
+        let query = format!(
+            "SELECT c.address FROM joppa.objects c
+             LEFT JOIN joppa.object_aliases a ON a.workspace = c.workspace AND a.address = c.parent
+             JOIN joppa.objects o ON o.workspace = c.workspace AND o.address = COALESCE(a.target, c.parent)
+             WHERE c.workspace = $1 AND {child} AND {present} AND {}",
+            bound.clause(2)
+        );
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
+        params.extend(bound.params());
+        let rows = client.query(&query, &params).await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    };
+    super::memo::cached(key, read).await
 }
 
 async fn parents(

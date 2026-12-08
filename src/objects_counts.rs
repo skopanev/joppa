@@ -29,9 +29,11 @@ pub async fn count_objects(
         Aggregate::GroupBy(keys) => keys,
     };
     let mut fields: Vec<&str> = vec![];
-    let values: Vec<String> = keys
-        .iter()
-        .map(|key| match key {
+    let (mut joins, mut ancestors) = (String::new(), vec![]);
+    let clause = bound.clause(3);
+    let mut values: Vec<String> = vec![];
+    for (i, key) in keys.iter().enumerate() {
+        values.push(match key {
             Key::Kind => "to_jsonb(o.kind)".to_owned(),
             Key::Status => format!("to_jsonb({})", tone(&bound)),
             Key::Owner => "to_jsonb(o.owner)".to_owned(),
@@ -40,18 +42,31 @@ pub async fn count_objects(
             // A JSON null is a missing value.
             Key::Data { field, .. } => {
                 fields.push(field);
-                format!(
-                    "NULLIF({}->${}::text,'null'::jsonb)",
-                    crate::computed_fields::DATA_SQL,
-                    10 + fields.len()
-                )
+                let data = crate::computed_fields::DATA_SQL;
+                format!("NULLIF({data}->${}::text,'null'::jsonb)", 10 + fields.len())
             }
-        })
-        .collect();
+            // The direct parent, also through an older alias. A root has no parent: null.
+            Key::Parent { field, .. } => {
+                fields.push(field);
+                joins.push_str(&format!(" LEFT JOIN joppa.object_aliases pa{i} ON pa{i}.workspace=o.workspace AND pa{i}.address=o.parent LEFT JOIN joppa.objects p{i} ON p{i}.workspace=o.workspace AND p{i}.address=COALESCE(pa{i}.target,o.parent) AND (p{i}.present OR $2)"));
+                let data = crate::computed_fields::DATA_SQL.replace("o.", &format!("p{i}."));
+                format!("NULLIF({data}->${}::text,'null'::jsonb)", 10 + fields.len())
+            }
+            Key::Ancestor { kind, .. } => {
+                fields.push(kind);
+                ancestors.push(ancestor(i, 10 + fields.len(), &clause));
+                joins.push_str(&format!(" LEFT JOIN an{i} ON an{i}.address=o.address"));
+                format!("to_jsonb(an{i}.ancestor)")
+            }
+        });
+    }
     let rows = format!(
-        "FROM joppa.objects o WHERE o.workspace=$1 AND (o.present OR $2) AND {}",
-        bound.clause(3)
+        "FROM joppa.objects o{joins} WHERE o.workspace=$1 AND (o.present OR $2) AND {clause}"
     );
+    let with = match ancestors.is_empty() {
+        true => String::new(),
+        false => format!("WITH RECURSIVE {} ", ancestors.join(",")),
+    };
     let query = if values.is_empty() {
         format!("SELECT count(*) {rows}")
     } else {
@@ -61,7 +76,7 @@ pub async fn count_objects(
         let order: Vec<String> = (0..n).map(|i| format!("k{i} ASC NULLS LAST")).collect();
         let by: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
         format!(
-            "SELECT {},n FROM (SELECT {},count(*) AS n {rows} GROUP BY {}) g ORDER BY {}",
+            "{with}SELECT {},n FROM (SELECT {},count(*) AS n {rows} GROUP BY {}) g ORDER BY {}",
             read.join(","),
             named.join(","),
             by.join(","),
@@ -99,6 +114,17 @@ pub async fn count_objects(
         groups.push(Value::Object(group));
     }
     Ok(json!({"total": total, "groups": groups}))
+}
+
+/// The nearest ancestor of the type `$n` of each kept node, as the view an{i}. The walk starts
+/// at the direct parent, resolves each older alias, stops at the first node of the type, and
+/// takes at most 100 steps, so a cycle ends. It walks only the kept nodes up, in one statement.
+fn ancestor(i: usize, n: usize, clause: &str) -> String {
+    format!(
+        "up{i}(address,cur,depth) AS (SELECT o.address,COALESCE(a.target,o.parent),1 FROM joppa.objects o LEFT JOIN joppa.object_aliases a ON a.workspace=o.workspace AND a.address=o.parent WHERE o.workspace=$1 AND (o.present OR $2) AND {clause} AND o.parent IS NOT NULL
+        UNION ALL SELECT u.address,COALESCE(a.target,p.parent),u.depth+1 FROM up{i} u JOIN joppa.objects p ON p.workspace=$1 AND p.address=u.cur AND (p.present OR $2) LEFT JOIN joppa.object_aliases a ON a.workspace=p.workspace AND a.address=p.parent WHERE p.kind<>${n}::text AND p.parent IS NOT NULL AND u.depth<100),
+        an{i} AS (SELECT u.address,u.cur AS ancestor FROM up{i} u JOIN joppa.objects p ON p.workspace=$1 AND p.address=u.cur AND (p.present OR $2) AND p.kind=${n}::text)"
+    )
 }
 
 /// The status tone of a node, as the list gives it: the tone of the combination that the

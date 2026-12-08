@@ -126,7 +126,12 @@ pub(super) fn list() -> Vec<Value> {
 pub(crate) fn tool(name: &str, description: &str, mut properties: Value, required: Value) -> Value {
     properties["alias"] = str_type();
     properties["contract_revision"] = int_type();
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
+    let mut schema = json!({"type":"object","properties":properties,"additionalProperties":false});
+    // An empty required list is the default of JSON Schema, so the budget does not carry it.
+    if required.as_array().is_none_or(|r| !r.is_empty()) {
+        schema["required"] = required;
+    }
+    json!({"name":name,"description":description,"inputSchema":schema})
 }
 
 fn command_schema() -> Value {
@@ -138,7 +143,7 @@ fn command_schema() -> Value {
             "revision":{"description":"0 creates"},
             "relations":{"type":"object","description":"{key:{edges:[{to}]}}"},
             "clean":bool_type(),
-            "data":{"type":"object","description":"title, body, owner (human ID, required), typed fields"}
+            "data":{"type":"object","description":"title, body, owner (human ID, required), fields"}
         }
     })
 }

@@ -58,7 +58,7 @@ fn initialize_gives_the_read_and_write_rules_in_at_most_3500_bytes() {
 
 /// Budget of `tools/list` and `joppa_objects` after the 7 Dec schema diet.
 const TOOLS_BUDGET: usize = 7600;
-const OBJECTS_BUDGET: usize = 1500;
+const OBJECTS_BUDGET: usize = 1600;
 
 #[test]
 fn tools_list_stays_in_its_budget_and_each_property_has_a_short_description() {
@@ -110,7 +110,7 @@ fn tools_list_stays_in_its_budget_and_each_property_has_a_short_description() {
         json!(["outgoing", "incoming"])
     );
     let search_props = &tool("joppa_search")["inputSchema"]["properties"];
-    for key in ["has_child", "no_child"] {
+    for key in ["has_child", "no_child", "has_parent", "no_parent"] {
         assert_eq!(obj_props[key]["type"], json!(["object", "array"]));
         assert_eq!(search_props[key]["type"], json!(["object", "array"]));
     }

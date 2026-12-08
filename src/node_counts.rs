@@ -5,6 +5,8 @@
 //!   the value of each key, under the key as sent, and its `count`.
 //! - A key is `kind`, `status` (the status tone), `owner`, `assignee`, or a data field as
 //!   `<field>` or `data.<field>`. A data field reads the computed fields too.
+//! - `parent.data.<field>` is that data field of the direct parent, and `ancestor:<kind>` the
+//!   address of the nearest ancestor of that type, from the parent up. A root has neither.
 //! - A missing value groups as null. An assignee "" groups as null: it means no assignee.
 //! - The groups come in the order of the key values, ascending, with null last.
 //!
@@ -43,28 +45,59 @@ pub enum Key {
         sent: String,
         field: String,
     },
+    /// A data field of the direct parent, with the key as sent.
+    Parent {
+        sent: String,
+        field: String,
+    },
+    /// The nearest ancestor of a type, with the key as sent.
+    Ancestor {
+        sent: String,
+        kind: String,
+    },
 }
 
 impl Key {
     fn parse(sent: &str) -> Result<Self> {
-        let field = sent.strip_prefix("data.").unwrap_or(sent);
-        let named = !field.is_empty()
-            && field.len() <= 100
-            && field
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        ensure!(
-            named,
-            "group_by key {sent} is unknown; use kind, status, owner, assignee, a data field name or data.<field>"
+        let name = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 100
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        };
+        let (parent, ancestor) = (
+            sent.strip_prefix("parent.data."),
+            sent.strip_prefix("ancestor:"),
         );
-        Ok(match sent {
+        let field = parent
+            .or(ancestor)
+            .or(sent.strip_prefix("data."))
+            .unwrap_or(sent);
+        ensure!(
+            name(field),
+            "group_by key {sent} is unknown; use kind, status, owner, assignee, a data field name, data.<field>, parent.data.<field> or ancestor:<kind>"
+        );
+        let sent = sent.to_owned();
+        if parent.is_some() {
+            return Ok(Self::Parent {
+                sent,
+                field: field.to_owned(),
+            });
+        }
+        if ancestor.is_some() {
+            return Ok(Self::Ancestor {
+                sent,
+                kind: field.to_owned(),
+            });
+        }
+        Ok(match sent.as_str() {
             "kind" => Self::Kind,
             "status" => Self::Status,
             "owner" => Self::Owner,
             "assignee" => Self::Assignee,
             _ => Self::Data {
-                sent: sent.to_owned(),
                 field: field.to_owned(),
+                sent,
             },
         })
     }
@@ -76,7 +109,9 @@ impl Key {
             Self::Status => "status",
             Self::Owner => "owner",
             Self::Assignee => "assignee",
-            Self::Data { sent, .. } => sent,
+            Self::Data { sent, .. } | Self::Parent { sent, .. } | Self::Ancestor { sent, .. } => {
+                sent
+            }
         }
     }
 }

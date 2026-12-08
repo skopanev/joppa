@@ -1,5 +1,5 @@
 //! requirement:mcp-tools over a real server: tools/list keeps every parameter and type in at
-//! most 7600 bytes total with joppa_objects under 1500 chars, while initialize and joppa_help
+//! most 7600 bytes total with joppa_objects under 1600 chars, while initialize and joppa_help
 //! carry the writing, paging, file-size and parameter explanations.
 #[path = "common/record_world.rs"]
 mod record_world;
@@ -125,7 +125,7 @@ async fn the_page_and_file_size_hints_are_in_initialize_and_not_in_each_tool() -
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn tools_list_is_at_most_13500_bytes() -> Result<()> {
     const LIMIT: usize = 7600;
-    const OBJECTS_LIMIT: usize = 1500;
+    const OBJECTS_LIMIT: usize = 1600;
     let w = record_world::world(&[]).await?;
     let body = raw(&w, "tools/list").await?;
     let bytes = body.len();
