@@ -91,24 +91,31 @@ fn probes(path: &[String], values: &[String], all: bool) -> Vec<String> {
     }
 }
 
-/// The present nodes of the workspace (also the archived nodes with `archived`) within
-/// `within`, that match each group of probes (`join` " AND ") or one of them (" OR ").
+/// The present nodes of the workspace (also the archived nodes with `archived`) of the types
+/// `kinds` within `within`, that match each group of probes (`join` " AND ") or one of them
+/// (" OR "). Without `archived` the SQL names `o.present`, so each plan reads the partial
+/// indexes of the present nodes.
 pub(crate) async fn addresses(
     client: &impl GenericClient,
     workspace: &str,
     archived: bool,
+    kinds: Option<&[String]>,
     within: Option<&BTreeSet<String>>,
     groups: &[Vec<String>],
     join: &str,
 ) -> Result<BTreeSet<String>> {
     let within: Option<Vec<&String>> = within.map(|set| set.iter().collect());
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived];
-    let mut sql = "SELECT o.address FROM joppa.objects o
-        WHERE o.workspace=$1 AND (o.present OR $2)"
-        .to_owned();
+    let present = if archived { "TRUE" } else { "o.present" };
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
+    let mut sql =
+        format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present}");
     if let Some(within) = &within {
         params.push(within);
-        sql.push_str(" AND o.address=ANY($3::text[])");
+        sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
+    }
+    if let Some(kinds) = &kinds {
+        params.push(kinds);
+        sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
     }
     let mut each = vec![];
     for probes in groups {

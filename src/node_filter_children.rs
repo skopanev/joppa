@@ -116,15 +116,30 @@ async fn parents(
     );
     let sub_allow = allow_archived && any_archived(child);
     let match_archived = allow_archived && child.archived();
+    let key = format!("child {workspace} {sub_allow} {match_archived} {child:?}");
+    let read = read(client, workspace, child, sub_allow, match_archived);
+    super::memo::cached(key, read).await
+}
+
+/// The parents of the direct children that match `child`. Without `match_archived` the SQL
+/// names `o.present`, so each plan reads the partial indexes of the present nodes.
+async fn read(
+    client: &impl GenericClient,
+    workspace: &str,
+    child: &NodeFilter,
+    sub_allow: bool,
+    match_archived: bool,
+) -> Result<BTreeSet<String>> {
     let bound = Box::pin(sql::plain(client, workspace, child, false, sub_allow)).await?;
+    let present = if match_archived { "TRUE" } else { "o.present" };
     let query = format!(
         "SELECT DISTINCT COALESCE(a.target, o.parent)
          FROM joppa.objects o
          LEFT JOIN joppa.object_aliases a ON a.workspace = o.workspace AND a.address = o.parent
-         WHERE o.workspace = $1 AND (o.present OR $2) AND o.parent IS NOT NULL AND {}",
-        bound.clause(3)
+         WHERE o.workspace = $1 AND {present} AND o.parent IS NOT NULL AND {}",
+        bound.clause(2)
     );
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &match_archived];
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
     params.extend(bound.params());
     let rows = client.query(&query, &params).await?;
     Ok(rows.iter().map(|r| r.get(0)).collect())

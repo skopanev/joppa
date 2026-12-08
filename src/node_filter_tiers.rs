@@ -21,6 +21,7 @@ pub struct Ranks {
 
 /// Read the descendants of the parent, or the nodes within `depth` of the top. `roots` keeps
 /// only root nodes when no filter narrows the read. `archived` also walks below archived nodes.
+/// One read runs each distinct child filter and the blocked nodes one time (node_filter_memo.rs).
 pub async fn bind(
     client: &impl GenericClient,
     workspace: &str,
@@ -28,14 +29,17 @@ pub async fn bind(
     roots: bool,
     archived: bool,
 ) -> Result<Bound> {
-    let mut bound = plain(client, workspace, filter, roots, archived).await?;
-    if let Some(each) = &filter.tiers {
-        let (kept, ranks) = rank(client, workspace, each, archived, &bound).await?;
-        bound.descendants = kept.set.map(|set| set.into_iter().collect());
-        bound.exclude = kept.exclude;
-        bound.ranks = Some(ranks);
-    }
-    Ok(bound)
+    super::super::memo::scoped(async {
+        let mut bound = plain(client, workspace, filter, roots, archived).await?;
+        if let Some(each) = &filter.tiers {
+            let (kept, ranks) = rank(client, workspace, each, archived, &bound).await?;
+            bound.descendants = kept.set.map(|set| set.into_iter().collect());
+            bound.exclude = kept.exclude;
+            bound.ranks = Some(ranks);
+        }
+        Ok(bound)
+    })
+    .await
 }
 
 /// The tiers of MCP arguments, or of the JSON text of an HTTP query.

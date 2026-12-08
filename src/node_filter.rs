@@ -12,6 +12,8 @@ mod children;
 mod fields;
 #[path = "node_filter_lists.rs"]
 mod lists;
+#[path = "node_filter_memo.rs"]
+mod memo;
 #[path = "node_filter_sets.rs"]
 mod sets;
 #[path = "node_filter_sql.rs"]

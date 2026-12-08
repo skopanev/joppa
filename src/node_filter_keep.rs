@@ -83,16 +83,23 @@ pub(super) async fn narrow(
         let rows = client.query(KEEPS.as_str(), &params).await?;
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
     }
-    kept = by_sets(client, workspace, &filter.sets, archived, kept).await?;
+    let kinds = filter.kinds.as_deref();
+    kept = by_sets(client, workspace, &filter.sets, kinds, archived, kept).await?;
     kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept).await?;
     kept = crate::node_filter::children::narrow(client, workspace, filter, archived, kept).await?;
     let Some(wanted) = filter.blocked else {
         return Ok(kept);
     };
-    let blocked = crate::dependency_sql::facts(client, workspace, archived).await?;
+    let key = format!("blocked {workspace} {archived}");
+    let read = async {
+        Ok(crate::dependency_sql::facts(client, workspace, archived)
+            .await?
+            .blocked)
+    };
+    let blocked = crate::node_filter::memo::cached(key, read).await?;
     Ok(match wanted {
-        true => kept.keep(blocked.blocked),
-        false => kept.skip(blocked.blocked),
+        true => kept.keep(blocked),
+        false => kept.skip(blocked),
     })
 }
 
@@ -102,14 +109,15 @@ pub async fn kept_by_sets(
     workspace: &str,
     filters: &DataSets,
 ) -> Result<Kept> {
-    by_sets(client, workspace, filters, false, Kept::default()).await
+    by_sets(client, workspace, filters, None, false, Kept::default()).await
 }
 
-/// The nodes that data_any, data_all and data_none keep within `kept`.
+/// The nodes that data_any, data_all and data_none keep within `kept` and the types `kinds`.
 pub(super) async fn by_sets(
     client: &impl GenericClient,
     workspace: &str,
     filters: &DataSets,
+    kinds: Option<&[String]>,
     archived: bool,
     mut kept: Kept,
 ) -> Result<Kept> {
@@ -125,12 +133,28 @@ pub(super) async fn by_sets(
     }
     let (keep, skip) = filters.groups();
     if !keep.is_empty() {
-        let set = sets::addresses(client, workspace, archived, kept.only(), &keep, " AND ");
+        let set = sets::addresses(
+            client,
+            workspace,
+            archived,
+            kinds,
+            kept.only(),
+            &keep,
+            " AND ",
+        );
         let set = set.await?;
         kept = kept.keep(set);
     }
     if !skip.is_empty() {
-        let set = sets::addresses(client, workspace, archived, kept.only(), &skip, " OR ");
+        let set = sets::addresses(
+            client,
+            workspace,
+            archived,
+            kinds,
+            kept.only(),
+            &skip,
+            " OR ",
+        );
         let set = set.await?;
         kept = kept.skip(set);
     }
