@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 /// The tasks that the assignee filter `assignee` keeps, read three ways. All three must give
 /// the same addresses.
 async fn kept(w: &World, assignee: &str) -> Result<Vec<String>> {
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
     let filter = json!({"kind":"task","assignee":assignee});
     let list = w.mcp(&w.bot, "joppa_objects", filter.clone()).await?;
     let list = sorted(&list.map_err(msg)?);
