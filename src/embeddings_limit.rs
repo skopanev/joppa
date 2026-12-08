@@ -1,5 +1,6 @@
 //! The provider limits of the indexer and of the query: at most 4 requests at one time and
-//! at most 200 requests in each 60 seconds. A rejected input is its own error class, so the
+//! at most 200 requests in each 60 seconds. The indexer starts at most 150 of them, so 50
+//! request starts of each window stay free for the queries. A rejected input is its own error class, so the
 //! indexer counts an attempt only when the text itself is the cause. A breaker stops the query
 //! vectors for 30 seconds after 2 transient provider failures in sequence.
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -9,6 +10,8 @@ use tokio::time::Instant;
 pub const CONCURRENCY: usize = 4;
 pub const PER_WINDOW: usize = 200;
 pub const WINDOW: Duration = Duration::from_secs(60);
+/// The request starts of each window that only a query can take.
+pub const QUERY_RESERVE: usize = 50;
 pub const BREAKER_FAILURES: usize = 2;
 pub const BREAKER_COOLDOWN: Duration = Duration::from_secs(30);
 
@@ -29,8 +32,14 @@ impl Default for Limits {
 
 impl Limits {
     /// Wait for a free slot and for room in the window, then record the request start. The
-    /// caller keeps the permit until the provider answers.
-    pub async fn admit(&self) -> anyhow::Result<OwnedSemaphorePermit> {
+    /// caller keeps the permit until the provider answers. A request of the indexer (`query`
+    /// false) leaves QUERY_RESERVE starts of the window to the queries.
+    pub async fn admit(&self, query: bool) -> anyhow::Result<OwnedSemaphorePermit> {
+        let most = if query {
+            PER_WINDOW
+        } else {
+            PER_WINDOW - QUERY_RESERVE
+        };
         let permit = self.slots.clone().acquire_owned().await?;
         loop {
             let mut sent = self.sent.lock().await;
@@ -41,11 +50,11 @@ impl Limits {
             {
                 sent.pop_front();
             }
-            if sent.len() < PER_WINDOW {
+            if sent.len() < most {
                 sent.push_back(now);
                 return Ok(permit);
             }
-            let open = sent[0] + WINDOW;
+            let open = sent[sent.len() - most] + WINDOW;
             drop(sent);
             tokio::time::sleep_until(open).await;
         }
@@ -129,7 +138,7 @@ mod tests {
         let start = Instant::now();
         let mut starts = vec![];
         for _ in 0..450 {
-            drop(limits.admit().await.unwrap());
+            drop(limits.admit(true).await.unwrap());
             starts.push(start.elapsed());
         }
         for (i, at) in starts.iter().enumerate() {
@@ -142,6 +151,28 @@ mod tests {
         assert_eq!(starts.iter().filter(|t| **t < WINDOW).count(), PER_WINDOW);
     }
 
+    // ac:un0z63wl
+    // test:qpixw2ud
+    #[tokio::test(start_paused = true)]
+    async fn the_indexer_leaves_50_starts_of_each_window_to_the_queries() {
+        let limits = Limits::default();
+        for _ in 0..PER_WINDOW - QUERY_RESERVE {
+            drop(limits.admit(false).await.unwrap());
+        }
+        let wait = Duration::from_secs(1);
+        let indexer = tokio::time::timeout(wait, limits.admit(false)).await;
+        assert!(
+            indexer.is_err(),
+            "the indexer must wait for the next window"
+        );
+        for _ in 0..QUERY_RESERVE {
+            let query = tokio::time::timeout(wait, limits.admit(true)).await;
+            drop(query.expect("a query takes a reserved start").unwrap());
+        }
+        let full = tokio::time::timeout(wait, limits.admit(true)).await;
+        assert!(full.is_err(), "the window holds at most 200 starts");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn at_most_four_requests_hold_a_slot_at_one_time() {
         let limits = Limits::default();
@@ -152,9 +183,9 @@ mod tests {
     async fn futures_held(limits: &Limits) -> usize {
         let mut permits = vec![];
         for _ in 0..CONCURRENCY {
-            permits.push(limits.admit().await.unwrap());
+            permits.push(limits.admit(true).await.unwrap());
         }
-        let blocked = tokio::time::timeout(Duration::from_secs(1), limits.admit()).await;
+        let blocked = tokio::time::timeout(Duration::from_secs(1), limits.admit(true)).await;
         assert!(blocked.is_err(), "a fifth request must wait for a slot");
         permits.len()
     }

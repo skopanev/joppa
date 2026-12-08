@@ -123,6 +123,7 @@ async fn migrate_once(pool: &Pool) -> Result<()> {
         include_str!("../migrations/083_speed_fixes.sql"),
         include_str!("../migrations/084_field_changes.sql"),
         include_str!("../migrations/085_mcp_session_contracts.sql"),
+        include_str!("../migrations/086_objects_fillfactor.sql"),
     ] {
         tx.batch_execute(sql).await?;
     }

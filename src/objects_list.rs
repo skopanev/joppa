@@ -31,6 +31,7 @@ pub(super) async fn read_list(
     needs: CardNeeds,
     in_relation: Option<&str>,
 ) -> Result<Value> {
+    let started = std::time::Instant::now();
     ensure!(
         scope.revision.is_none() && !scope.history,
         "revision and history require an object address"
@@ -121,6 +122,7 @@ pub(super) async fn read_list(
         scope.all_versions || scope.filter.archived(),
     )
     .await?;
+    let bind_ms = started.elapsed().as_millis();
     let (after_filter, order) = if inbox {
         (
             "((o.inbox_status='processed'),o.address)>($9::boolean,$2::text)".to_owned(),
@@ -145,10 +147,21 @@ pub(super) async fn read_list(
         needs,
         offset,
     };
-    super::object_list_rows::list_rows(
+    let tiers = scope.filter.tiers.is_some();
+    let name = workspace.clone();
+    let reply = super::object_list_rows::list_rows(
         conn, workspace, public, position, prefix, selected, scope, plan,
     )
-    .await
+    .await;
+    // The measured server spans of a slow list or of a list with tiers, for the server log.
+    let total_ms = started.elapsed().as_millis();
+    if tiers || total_ms >= 50 {
+        let list_ms = total_ms - bind_ms;
+        eprintln!(
+            "joppa: span list workspace={name} tiers={tiers} bind_ms={bind_ms} list_ms={list_ms} total_ms={total_ms}"
+        );
+    }
+    reply
 }
 
 /// An object address `kind:id` with no further colon.

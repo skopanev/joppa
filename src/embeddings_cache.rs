@@ -1,17 +1,25 @@
 //! Singleflight deduplication for concurrent identical query embedding requests.
 //! Concurrent callers asking for the same prompt share one in-flight provider request.
-//! Once the leader finishes (or drops on timeout/cancellation), the in-flight slot clears
-//! so subsequent sequential queries observe live provider availability and latency.
-use std::collections::HashMap;
+//! Once the leader finishes (or drops on timeout/cancellation), the in-flight slot clears.
+//! The vectors of the last KEPT prompts that the provider answered stay in memory, so a
+//! repeated prompt sends no request. A failure is not kept: the next search asks again.
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 type WaitRx = watch::Receiver<Option<Option<Vec<f32>>>>;
 type WaitTx = watch::Sender<Option<Option<Vec<f32>>>>;
 
+/// The most prompts with a kept vector.
+pub const KEPT: usize = 256;
+
+/// The kept vector of each prompt, and the prompts in the order they came.
+type Done = (HashMap<String, Vec<f32>>, VecDeque<String>);
+
 #[derive(Clone, Default)]
 pub struct QueryCache {
     inflight: Arc<Mutex<HashMap<String, WaitRx>>>,
+    done: Arc<Mutex<Done>>,
 }
 
 pub enum Lookup {
@@ -27,6 +35,24 @@ pub struct Leader {
 }
 
 impl QueryCache {
+    /// The kept vector of `key`.
+    pub fn kept(&self, key: &str) -> Option<Vec<f32>> {
+        let done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        done.0.get(key).cloned()
+    }
+
+    /// Keep the vector of `key`. The oldest prompt leaves when KEPT prompts are kept.
+    pub fn keep(&self, key: &str, vector: &[f32]) {
+        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        let (map, order) = &mut *done;
+        if map.insert(key.to_owned(), vector.to_vec()).is_none() {
+            order.push_back(key.to_owned());
+        }
+        while order.len() > KEPT {
+            order.pop_front().map(|old| map.remove(&old));
+        }
+    }
+
     /// Join an existing in-flight request for `key`, or become the leader.
     pub fn acquire(&self, key: &str) -> Lookup {
         let mut inflight = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
@@ -70,6 +96,25 @@ impl Drop for Leader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ac:un0z63wl
+    // test:zcqij3ht
+    #[test]
+    fn the_cache_keeps_the_vectors_of_the_last_256_prompts() {
+        let cache = QueryCache::default();
+        for i in 0..=KEPT {
+            cache.keep(&format!("q{i}"), &[i as f32]);
+        }
+        assert_eq!(cache.kept("q0"), None, "the oldest prompt left");
+        assert_eq!(cache.kept("q1"), Some(vec![1.0]));
+        assert_eq!(cache.kept(&format!("q{KEPT}")), Some(vec![KEPT as f32]));
+        cache.keep("q1", &[9.0]);
+        assert_eq!(
+            cache.kept("q1"),
+            Some(vec![9.0]),
+            "a new vector replaces the old one"
+        );
+    }
 
     // ac:dtov9c45
     #[tokio::test]

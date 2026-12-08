@@ -163,12 +163,16 @@ pub(in crate::store) async fn project(
     }
     pending.flush(client, workspace, prefix, true, true).await?;
     drop((pending, sources, keys));
-    if !state.object_aliases.is_empty() {
-        let aliases: Vec<Value> = state
-            .object_aliases
-            .iter()
-            .map(|(address, target)| json!({"address":address,"target":target}))
-            .collect();
+    // A partial projection writes only the aliases of its objects: a rename adds an alias that
+    // names the new address, so the other aliases are already rows.
+    let touched = |address: &String, target: &String| {
+        selected.is_none_or(|s| s.contains(target) || s.contains(address))
+    };
+    let aliases: Vec<Value> = (state.object_aliases.iter())
+        .filter(|(address, target)| touched(address, target))
+        .map(|(address, target)| json!({"address":address,"target":target}))
+        .collect();
+    if !aliases.is_empty() {
         for part in aliases.chunks(PART) {
             let body = json!(part).to_string();
             client.execute("INSERT INTO joppa.object_aliases(workspace,address,target) SELECT $1,x.address,x.target FROM jsonb_to_recordset($2::text::jsonb) AS x(address text,target text) ON CONFLICT DO NOTHING", &[&workspace, &body]).await?;

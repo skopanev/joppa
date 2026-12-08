@@ -80,10 +80,19 @@ async fn flush_once(pool: &Pool, workspace: &str) -> Result<bool> {
     let workspace = resolve_workspace(&*tx, workspace).await?;
     let lock = "SELECT pg_advisory_xact_lock(hashtextextended($1,91827102))";
     tx.execute(lock, &[&workspace]).await?;
+    // The projection changes only the board row and the status columns, so the kept state of
+    // the workspace stays current under the new key, and the next write reads no rows.
+    let waits =
+        "SELECT 1 FROM joppa.board_cache WHERE workspace=$1 AND first_view ? 'pending_reports'";
+    if tx.query_opt(waits, &[&workspace]).await?.is_none() {
+        return Ok(false);
+    }
+    // The state comes before take, which changes the board row and so the key.
+    let before = state_cache::key(&*tx, &workspace).await?;
+    let (state, position) = state_cache::read(&*tx, &workspace).await?;
     let reports = take(&*tx, &workspace).await?;
     let waited = !reports.is_empty();
     if waited {
-        let (state, position) = state_cache::read(&*tx, &workspace).await?;
         let at = (position, position);
         let dirty = BTreeSet::new();
         let updated = super::objects::update_status_projection(
@@ -94,6 +103,8 @@ async fn flush_once(pool: &Pool, workspace: &str) -> Result<bool> {
             super::objects::rebuild_status_projection(&*tx, &workspace, &state, position).await?;
         }
     }
+    let after = state_cache::key(&*tx, &workspace).await?;
     tx.commit().await?;
+    state_cache::rekey(&workspace, before, after);
     Ok(waited)
 }

@@ -47,7 +47,9 @@ pub async fn similar(
         None => {
             let input = [super::search::embedding_input(row.get(2), row.get(3))];
             let made = match embedder {
-                Some(e) => tokio::time::timeout(QUERY_EMBED_TIMEOUT, e.embed(&input)).await,
+                Some(e) => {
+                    tokio::time::timeout(QUERY_EMBED_TIMEOUT, e.embed_for_query(&input)).await
+                }
                 None => Ok(Ok(vec![])),
             };
             let made = made.ok().and_then(Result::ok).and_then(|mut v| v.pop());

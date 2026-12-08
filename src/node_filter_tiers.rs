@@ -93,7 +93,7 @@ pub(super) async fn rank(
             break;
         }
         let mut matched = taken(&bound, &remaining);
-        if !set_only(&bound) && !matched.is_empty() {
+        if !set_only(&bound, outer) && !matched.is_empty() {
             bound.descendants = Some(matched);
             bound.exclude = false;
             matched = addresses(client, workspace, present, &bound).await?;
@@ -143,13 +143,16 @@ fn taken(bound: &Bound, remaining: &BTreeSet<&String>) -> Vec<String> {
         .collect()
 }
 
-/// True when the clause of `bound` keeps only its address set, so a tier needs no SQL.
-fn set_only(bound: &Bound) -> bool {
-    let f = &bound.filter;
+/// True when the clause of `bound` keeps only its address set, so a tier needs no SQL. A
+/// condition that is equal to the condition of `outer` keeps every node of the outer set.
+fn set_only(bound: &Bound, outer: &Bound) -> bool {
+    let (f, o) = (&bound.filter, &outer.filter);
+    let tones = f.statuses == o.statuses && bound.combination == outer.combination;
+    let assignee = f.assignee.as_deref().is_none_or(str::is_empty) || f.assignee == o.assignee;
     !bound.roots
-        && f.kinds.is_none()
-        && f.statuses.is_none()
-        && f.owner.is_none()
-        && f.assignee.as_deref().is_none_or(str::is_empty)
-        && bound.data.is_none()
+        && (f.kinds.is_none() || f.kinds == o.kinds)
+        && (f.statuses.is_none() || tones)
+        && (f.owner.is_none() || f.owner == o.owner)
+        && assignee
+        && (bound.data.is_none() || bound.data == outer.data)
 }

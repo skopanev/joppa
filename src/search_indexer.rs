@@ -176,10 +176,11 @@ async fn batch(pool: &Pool, embedder: &Embedder, rows: &[Row]) -> Result<usize> 
     let inputs = rows.iter().map(|r| r.input.clone()).collect::<Vec<_>>();
     match embedder.embed(&inputs).await {
         Ok(vectors) => {
+            let mut done = 0;
             for (row, vector) in rows.iter().zip(vectors) {
-                save(pool, row, &vector).await?;
+                done += save(pool, row, &vector).await?;
             }
-            Ok(rows.len())
+            Ok(done)
         }
         Err(error) if answered(&error) && rows.len() > 1 => {
             let mut done = 0;
@@ -194,10 +195,7 @@ async fn batch(pool: &Pool, embedder: &Embedder, rows: &[Row]) -> Result<usize> 
 
 async fn single(pool: &Pool, embedder: &Embedder, row: &Row) -> Result<usize> {
     match embedder.embed(std::slice::from_ref(&row.input)).await {
-        Ok(vectors) => {
-            save(pool, row, &vectors[0]).await?;
-            Ok(1)
-        }
+        Ok(vectors) => save(pool, row, &vectors[0]).await,
         Err(error) => settle(pool, row, error).await,
     }
 }
@@ -232,11 +230,13 @@ fn target(row: &Row) -> (String, &'static str) {
     }
 }
 
-async fn save(pool: &Pool, row: &Row, vector: &[f32]) -> Result<()> {
+/// Store the vector of `row`. Gives 1 when the row took it, and 0 when the row changed or
+/// waits in search_pending: such a row is not done, so a drain does not count it.
+async fn save(pool: &Pool, row: &Row, vector: &[f32]) -> Result<usize> {
     let (filter, table) = target(row);
-    pool.get().await?.execute(&format!("UPDATE joppa.{table} SET embedding=$5::text::vector,embedding_profile=$6,last_error=NULL WHERE {filter}"),
+    let saved = pool.get().await?.execute(&format!("UPDATE joppa.{table} SET embedding=$5::text::vector,embedding_profile=$6,last_error=NULL WHERE {filter}"),
         &[&row.workspace, &row.key, &row.hash, &row.revision, &embeddings::literal(vector)?, &PROFILE]).await?;
-    Ok(())
+    Ok(saved as usize)
 }
 
 async fn attempt(pool: &Pool, row: &Row, error: &str) -> Result<()> {

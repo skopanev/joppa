@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 /// The position, and the row version of the board row with the state version.
-type Key = (i64, String);
+pub(super) type Key = (i64, String);
 
 /// The most objects of the kept states together.
 const CAP: usize = 100_000;
@@ -73,10 +73,27 @@ impl Cache {
 
 static STATES: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
-async fn key(client: &impl GenericClient, workspace: &str) -> Result<Option<Key>> {
+pub(super) async fn key(client: &impl GenericClient, workspace: &str) -> Result<Option<Key>> {
     let sql = "SELECT b.position,b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1";
     let row = client.query_opt(sql, &[&workspace]).await?;
     Ok(row.map(|row| (row.get(0), row.get(1))))
+}
+
+/// Move the kept state of `workspace` from the key `old` to `new` after a commit that changed
+/// only the board row. A changed state version or another kept key leaves the cache as it is.
+pub(super) fn rekey(workspace: &str, old: Option<Key>, new: Option<Key>) {
+    let (Some(old), Some(new)) = (old, new) else {
+        return;
+    };
+    let version = |k: &Key| k.1.rsplit(':').next().map(str::to_owned);
+    if version(&old) != version(&new) || old.0 != new.0 {
+        return;
+    }
+    if let Some((key, _, _)) = STATES.lock().unwrap().states.get_mut(workspace)
+        && *key == old
+    {
+        *key = new;
+    }
 }
 
 /// The current state of `workspace` and its position. The caller holds the advisory lock of

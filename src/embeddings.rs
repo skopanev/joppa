@@ -73,6 +73,9 @@ impl Embedder {
     /// The vector of a search query, or None at once while the breaker is open. Concurrent
     /// identical prompts share one in-flight provider request.
     pub async fn embed_query(&self, prompt: &str, timeout: Duration) -> Result<Option<Vec<f32>>> {
+        if let Some(vector) = self.cache.kept(prompt) {
+            return Ok(Some(vector));
+        }
         if self.breaker.is_open() {
             return Ok(None);
         }
@@ -85,7 +88,7 @@ impl Embedder {
             }
             Lookup::Lead(leader) => {
                 let input = [prompt.to_owned()];
-                let out = match tokio::time::timeout(timeout, self.embed(&input)).await {
+                let out = match tokio::time::timeout(timeout, self.embed_for_query(&input)).await {
                     Ok(Ok(mut vectors)) => vectors.pop(),
                     Ok(Err(_)) => None,
                     Err(_) => {
@@ -93,6 +96,9 @@ impl Embedder {
                         None
                     }
                 };
+                if let Some(vector) = &out {
+                    self.cache.keep(prompt, vector);
+                }
                 leader.finish(out.clone());
                 Ok(out)
             }
@@ -103,7 +109,17 @@ impl Embedder {
     /// counts on it. The indexer calls this also while the breaker is open, so its retry
     /// pass closes the breaker when the provider answers again.
     pub async fn embed(&self, input: &[String]) -> Result<Vec<Vec<f32>>> {
-        let result = self.request(input).await;
+        self.embed_as(input, false).await
+    }
+
+    /// The vectors of 1 to 16 texts of a reader that waits: a search query or a similar_to
+    /// node. It may take the starts of the window that the indexer leaves free.
+    pub async fn embed_for_query(&self, input: &[String]) -> Result<Vec<Vec<f32>>> {
+        self.embed_as(input, true).await
+    }
+
+    async fn embed_as(&self, input: &[String], query: bool) -> Result<Vec<Vec<f32>>> {
+        let result = self.request(input, query).await;
         match &result {
             Ok(_) => self.breaker.succeed(),
             Err(error) => self.breaker.record(error),
@@ -111,14 +127,14 @@ impl Embedder {
         result
     }
 
-    async fn request(&self, input: &[String]) -> Result<Vec<Vec<f32>>> {
+    async fn request(&self, input: &[String], query: bool) -> Result<Vec<Vec<f32>>> {
         ensure!(
             !input.is_empty() && input.len() <= 16,
             "embedding batch must contain 1–16 documents"
         );
         // At most 4 open requests and 200 request starts in 60 seconds, across the
         // indexer and the queries.
-        let _slot = self.limits.admit().await?;
+        let _slot = self.limits.admit(query).await?;
         let response = self
             .http
             .post(&self.endpoint)
