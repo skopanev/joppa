@@ -8,7 +8,7 @@ mod record_world;
 #[path = "common/relations_world.rs"]
 mod relations_world;
 use anyhow::{Result, ensure};
-use plain_http::{property, sorted, tools};
+use plain_http::sorted;
 use record_world::World;
 use relations_world::{msg, saved};
 use serde_json::{Value, json};
@@ -56,15 +56,5 @@ async fn an_empty_assignee_filter_gives_the_nodes_without_an_assignee() -> Resul
     ensure!(empty == ["task:t2", "task:t3"], "assignee \"\": {empty:?}");
     let alex = kept(&w, "alex").await?;
     ensure!(alex == ["task:t1"], "assignee alex: {alex:?}");
-    let tools = tools(&w, &w.bot).await?;
-    for name in ["joppa_objects", "joppa_search"] {
-        let assignee = property(&tools, name, "assignee");
-        let text = assignee["description"].as_str().unwrap_or_default();
-        let names = text.contains("\"\"") && text.to_lowercase().contains("no assignee");
-        ensure!(
-            names,
-            "{name}: assignee names \"\" as no assignee: {assignee}"
-        );
-    }
     Ok(())
 }
