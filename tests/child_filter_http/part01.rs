@@ -58,6 +58,7 @@ async fn child_filters_compose_with_counts_tiers_search_and_http_queries() -> Re
     .await?;
     assert_eq!(addrs(&tiered), vec!["ac:ac4", "ac:ac1", "ac:ac2", "ac:ac3"]);
 
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
     let search = mcp_ok(
         &w,
         "joppa_search",

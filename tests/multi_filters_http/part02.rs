@@ -77,6 +77,7 @@ async fn multi_filters_boundary_owners_assignees_item_ids_http_and_search() -> R
     );
 
     // HTTP comma-separated parent, owner, and assignee on /objects and /search.
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
     let q = vec![
         ("parent".into(), "domain:d1,domain:d2,tech:t1".into()),
         ("depth".into(), "2".into()),

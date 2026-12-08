@@ -96,7 +96,10 @@ async fn each_filter_keeps_the_same_nodes_in_the_list_and_the_search() -> Result
             json!({"kind":[]}),
             "kind must be a string or a list of strings",
         ),
-        (json!({"owner":3}), "owner must be a non-empty string"),
+        (
+            json!({"owner":3}),
+            "owner must be a string or a list of strings",
+        ),
         (json!({"data":"x"}), "data filter must be an object"),
     ] {
         for tool in ["joppa_objects", "joppa_search"] {

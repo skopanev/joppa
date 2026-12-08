@@ -113,6 +113,7 @@ pub async fn http(
 /// The nodes that the filters keep, read four ways: the MCP list, the MCP search, the HTTP
 /// list and the HTTP search. All four must give the same addresses.
 pub async fn kept(w: &record_world::World, filters: Value) -> Result<Vec<String>> {
+    joppa::store::search::build_now(&w.pool, &w.ws).await?;
     let mut list_args = filters.clone();
     list_args["limit"] = json!(25);
     let list = w
