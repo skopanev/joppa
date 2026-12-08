@@ -61,31 +61,30 @@ pub(super) async fn plain(
 ) -> Result<Bound> {
     anyhow::ensure!(archived || !filter.archived(), ARCHIVED_REFUSAL);
     // The start of the walk: multi-parent list, one parent, or the top when only depth is set.
-    let descendants: Option<Vec<String>> = if let Some(parents) = &filter.parents {
-        let rows = client
-            .query(
-                super::lists::SUBTREES,
-                &[&workspace, parents, &filter.depth, &archived],
-            )
-            .await?;
-        Some(rows.iter().map(|row| row.get(0)).collect())
-    } else {
-        let parent = match (filter.parent.as_deref(), filter.depth) {
-            (Some("*") | None, None) => None,
-            (Some("*") | None, Some(_)) => Some(None),
-            (Some(parent), _) => Some(Some(parent)),
-        };
-        match parent {
-            None => None,
-            Some(parent) => {
-                let rows = client
-                    .query(SUBTREE, &[&workspace, &parent, &filter.depth, &archived])
-                    .await?;
-                Some(rows.iter().map(|row| row.get(0)).collect())
-            }
-        }
+    let parent = match (filter.parent.as_deref(), filter.depth) {
+        (Some("*") | None, None) => None,
+        (Some("*") | None, Some(_)) => Some(None),
+        (Some(parent), _) => Some(Some(parent)),
     };
-    let set = descendants.map(|d| d.into_iter().collect());
+    let (depth, parents) = (&filter.depth, &filter.parents);
+    let key = format!("walk {workspace} {parent:?} {parents:?} {depth:?} {archived}");
+    let walk = async {
+        let rows = match parents {
+            Some(list) => {
+                let params: [&(dyn ToSql + Sync); 4] = [&workspace, list, depth, &archived];
+                client.query(super::lists::SUBTREES, &params).await?
+            }
+            None => {
+                let params: [&(dyn ToSql + Sync); 4] = [&workspace, &parent, depth, &archived];
+                client.query(SUBTREE, &params).await?
+            }
+        };
+        Ok(rows.iter().map(|row| row.get(0)).collect())
+    };
+    let set = match parents.is_some() || parent.is_some() {
+        true => Some(super::memo::cached(key, walk).await?),
+        false => None,
+    };
     let start = Kept {
         set,
         exclude: false,
@@ -176,12 +175,9 @@ impl Bound {
                 format!("{ow}::text IS NULL"),
             ),
             (
-                f.assignee.is_some(),
-                match f.assignee.as_deref() {
-                    // An unassigned node has no assignee, a null one or "".
-                    Some("") => format!("({ASSIGNEE} IS NULL OR {ASSIGNEE}={a}::text)"),
-                    _ => format!("{ASSIGNEE}={a}::text"),
-                },
+                // keep::narrow drops the assigned nodes for `assignee: ""`.
+                f.assignee.as_deref().is_some_and(|a| !a.is_empty()),
+                format!("{ASSIGNEE}={a}::text"),
                 format!("{a}::text IS NULL"),
             ),
             (
@@ -217,7 +213,10 @@ impl Bound {
             &self.filter.kinds,
             &self.filter.statuses,
             &self.filter.owner,
-            &self.filter.assignee,
+            match self.filter.assignee.as_deref() {
+                Some("") => &NONE,
+                _ => &self.filter.assignee,
+            },
             &self.data,
         ]
     }

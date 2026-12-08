@@ -70,18 +70,33 @@ pub(super) async fn narrow(
     archived: bool,
     mut kept: Kept,
 ) -> Result<Kept> {
+    let present = if archived { "TRUE" } else { "o.present" };
     if filter.keeps() {
         let params: [&(dyn tokio_postgres::types::ToSql + Sync); 7] = [
             &workspace,
-            &archived,
+            &filter.kinds,
             &filter.not_data,
             &filter.has_tests,
             &filter.comment_prefix,
             &filter.owners,
             &filter.assignees,
         ];
-        let rows = client.query(KEEPS.as_str(), &params).await?;
+        let rows = client.query(&keeps(present), &params).await?;
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
+    }
+    if filter.assignee.as_deref() == Some("") {
+        // A node with an assignee of 1 or more characters is assigned. The index of the
+        // assignee finds these few nodes, and the read drops them.
+        let key = format!("assigned {workspace} {archived}");
+        let sql = format!(
+            "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present} AND {}>''",
+            crate::node_filter::ASSIGNEE
+        );
+        let read = async {
+            let rows = client.query(&sql, &[&workspace]).await?;
+            Ok(rows.iter().map(|row| row.get(0)).collect())
+        };
+        kept = kept.skip(crate::node_filter::memo::cached(key, read).await?);
     }
     let kinds = filter.kinds.as_deref();
     kept = by_sets(client, workspace, &filter.sets, kinds, archived, kept).await?;
@@ -161,15 +176,17 @@ pub(super) async fn by_sets(
     Ok(kept)
 }
 
-/// The addresses that not_data ($3), has_tests ($4), comment_prefix ($5), owners ($6), and assignees ($7) keep.
-static KEEPS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND (o.present OR $2)
+/// The addresses of the types $2 that not_data ($3), has_tests ($4), comment_prefix ($5),
+/// owners ($6) and assignees ($7) keep. `present` is `o.present`, or `TRUE` with archived nodes.
+fn keeps(present: &str) -> String {
+    format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present}
+        AND ($2::text[] IS NULL OR o.kind=ANY($2::text[]))
         AND ($3::text IS NULL OR NOT ({} @> $3::text::jsonb))
         AND ($4::boolean IS NULL OR $4=EXISTS(SELECT 1 FROM joppa.objects t WHERE t.workspace=o.workspace AND t.parent=o.address AND t.present AND t.kind IN (SELECT k.key FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') k WHERE b.workspace=o.workspace AND k.value->>'role'='test')))
         AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM joppa.state_entries n CROSS JOIN LATERAL jsonb_each(n.value->'comments') c WHERE n.workspace=o.workspace AND n.section='notes' AND n.key=o.address AND left(c.key,length($5))=$5 AND NOT COALESCE((c.value->>'withdrawn')::boolean,false)))
         AND ($6::text[] IS NULL OR o.owner=ANY($6::text[]))
         AND ($7::text[] IS NULL OR COALESCE(NULLIF(o.document->'data'->>'assignee',''),'')=ANY($7::text[]))", crate::computed_fields::DATA_SQL)
-});
+}
 
 #[cfg(test)]
 #[path = "node_filter_keep_tests.rs"]
