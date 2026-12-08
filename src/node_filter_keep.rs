@@ -148,32 +148,37 @@ pub(super) async fn by_sets(
     }
     let (keep, skip) = filters.groups();
     if !keep.is_empty() {
-        let set = sets::addresses(
-            client,
-            workspace,
-            archived,
-            kinds,
-            kept.only(),
-            &keep,
-            " AND ",
-        );
-        let set = set.await?;
+        let within = kept.only();
+        let set = addresses(client, workspace, archived, kinds, within, &keep, " AND ").await?;
         kept = kept.keep(set);
     }
     if !skip.is_empty() {
-        let set = sets::addresses(
-            client,
-            workspace,
-            archived,
-            kinds,
-            kept.only(),
-            &skip,
-            " OR ",
-        );
-        let set = set.await?;
+        let within = kept.only();
+        let set = addresses(client, workspace, archived, kinds, within, &skip, " OR ").await?;
         kept = kept.skip(set);
     }
     Ok(kept)
+}
+
+/// The addresses of sets::addresses. A read without `within` keeps them in the read memo, so
+/// tiers with the same set filters run its SQL one time.
+async fn addresses(
+    client: &impl GenericClient,
+    workspace: &str,
+    archived: bool,
+    kinds: Option<&[String]>,
+    within: Option<&BTreeSet<String>>,
+    groups: &[Vec<String>],
+    join: &str,
+) -> Result<BTreeSet<String>> {
+    let read = sets::addresses(client, workspace, archived, kinds, within, groups, join);
+    match within {
+        Some(_) => read.await,
+        None => {
+            let key = format!("sets {workspace} {archived} {kinds:?} {join} {groups:?}");
+            crate::node_filter::memo::cached(key, read).await
+        }
+    }
 }
 
 /// The addresses of the types $2 that not_data ($3), has_tests ($4), comment_prefix ($5),

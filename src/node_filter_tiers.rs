@@ -2,10 +2,10 @@
 //! nodes that match the other filters and at least one tier. A list gives the nodes of the
 //! first tier first, then the nodes of the next tier, and so on. A tier reads every level
 //! when it names no parent, so `{}` keeps every node as the last fallback.
-use super::{Bound, Kept, NodeFilter, plain};
+use super::{Bound, NodeFilter, plain};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
 
@@ -30,14 +30,16 @@ pub async fn bind(
     archived: bool,
 ) -> Result<Bound> {
     super::super::memo::scoped(async {
-        let mut bound = plain(client, workspace, filter, roots, archived).await?;
-        if let Some(each) = &filter.tiers {
-            let (kept, ranks) = rank(client, workspace, each, archived, &bound).await?;
-            bound.descendants = kept.set.map(|set| set.into_iter().collect());
-            bound.exclude = kept.exclude;
-            bound.ranks = Some(ranks);
-        }
-        Ok(bound)
+        let bound = plain(client, workspace, filter, roots, archived).await?;
+        let Some(each) = &filter.tiers else {
+            return Ok(bound);
+        };
+        // The list then reads only the kept nodes by their addresses.
+        let (kept, ranks) = rank(client, workspace, each, archived, &bound).await?;
+        let mut within = Bound::within(workspace, kept);
+        within.combination = bound.combination;
+        within.ranks = Some(ranks);
+        Ok(within)
     })
     .await
 }
@@ -65,47 +67,89 @@ pub fn tiers(a: &Value) -> Result<Option<Vec<NodeFilter>>> {
 
 const COUNT: &str = "tiers takes 1 to 10 filter objects";
 
-/// The nodes of `outer` that match a tier, and the tier of each node.
+/// The nodes of `outer` that match a tier, and the tier of each node. The read finds the
+/// nodes of `outer` one time. Each tier then checks only the nodes that no earlier tier took:
+/// a tier of address sets in memory, any other tier by their addresses.
 pub(super) async fn rank(
     client: &impl GenericClient,
     workspace: &str,
     tiers: &[NodeFilter],
     archived: bool,
     outer: &Bound,
-) -> Result<(Kept, Ranks)> {
-    let kept = Kept {
-        set: outer
-            .descendants
-            .as_ref()
-            .map(|d| d.iter().cloned().collect()),
-        exclude: outer.exclude,
-    };
+) -> Result<(Vec<String>, Ranks)> {
+    let present = if archived { "TRUE" } else { "o.present" };
+    let all = addresses(client, workspace, present, outer).await?;
+    let mut remaining: BTreeSet<&String> = all.iter().collect();
     let mut ranks: BTreeMap<String, usize> = BTreeMap::new();
     let mut rest = None;
     for (i, tier) in tiers.iter().enumerate() {
-        let bound = plain(client, workspace, tier, false, archived).await?;
+        if remaining.is_empty() {
+            break;
+        }
+        let mut bound = plain(client, workspace, tier, false, archived).await?;
         // A tier that keeps every node ends the tiers.
         if bound.keeps_all() {
             rest = Some(i);
             break;
         }
-        let sql = format!(
-            "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND (o.present OR $2) AND {} AND {}",
-            outer.clause(3),
-            bound.clause(11)
-        );
-        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived];
-        params.extend(outer.params());
-        params.extend(bound.params());
-        for row in client.query(&sql, &params).await? {
-            ranks.entry(row.get(0)).or_insert(i);
+        let mut matched = taken(&bound, &remaining);
+        if !set_only(&bound) && !matched.is_empty() {
+            bound.descendants = Some(matched);
+            bound.exclude = false;
+            matched = addresses(client, workspace, present, &bound).await?;
+        }
+        for address in matched {
+            remaining.remove(&address);
+            ranks.insert(address, i);
         }
     }
     let kept = match rest {
-        Some(_) => kept,
-        None => kept.keep(ranks.keys().cloned().collect()),
+        Some(_) => all,
+        None => ranks.keys().cloned().collect(),
     };
     let json = serde_json::to_string(&ranks)?;
     let rest = rest.unwrap_or(tiers.len()) as i32;
     Ok((kept, Ranks { json, rest }))
+}
+
+/// The present nodes (all nodes with `present` TRUE) that the clause of `bound` keeps.
+async fn addresses(
+    client: &impl GenericClient,
+    workspace: &str,
+    present: &str,
+    bound: &Bound,
+) -> Result<Vec<String>> {
+    let sql = format!(
+        "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present} AND {}",
+        bound.clause(2)
+    );
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
+    params.extend(bound.params());
+    let rows = client.query(&sql, &params).await?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
+}
+
+/// The nodes of `remaining` that the address set of `bound` keeps.
+fn taken(bound: &Bound, remaining: &BTreeSet<&String>) -> Vec<String> {
+    let own: Option<HashSet<&String>> = bound.descendants.as_ref().map(|d| d.iter().collect());
+    let keeps = |a: &String| {
+        own.as_ref()
+            .is_none_or(|set| set.contains(a) != bound.exclude)
+    };
+    remaining
+        .iter()
+        .filter(|a| keeps(a))
+        .map(|a| (*a).clone())
+        .collect()
+}
+
+/// True when the clause of `bound` keeps only its address set, so a tier needs no SQL.
+fn set_only(bound: &Bound) -> bool {
+    let f = &bound.filter;
+    !bound.roots
+        && f.kinds.is_none()
+        && f.statuses.is_none()
+        && f.owner.is_none()
+        && f.assignee.as_deref().is_none_or(str::is_empty)
+        && bound.data.is_none()
 }
