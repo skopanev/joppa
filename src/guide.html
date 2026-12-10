@@ -13,174 +13,118 @@
 .copy svg{display:inline-block;width:12px;height:12px;vertical-align:middle;position:relative;top:.5px}
 .copy .copy-check{display:none}.copy.copied .copy-symbol{display:none}.copy.copied .copy-check{display:inline-block}
 .copy.copied{color:#2d6c3c}
-:root{font:14px/1.6 Verdana,sans-serif;color:#444;background:#fffcf5;font-synthesis:none;--rule:#d9d3c7;--muted:#6e685e}body{max-width:900px;margin:0 auto;padding:20px 20px 60px}a{color:#005cef;text-decoration:none}a:hover{text-decoration:underline}h1,h2,h3{font-weight:normal;color:#222}h1{font-size:1.8em;line-height:1.2;margin:1.4em 0 .6em}h2{font-size:1.25em;line-height:1.3}section{border-top:1px dashed var(--rule);padding:1.2em 0 .6em;margin-top:1.4em}section[id]{scroll-margin-top:24px}small{color:var(--muted);font-size:.8em}p{color:#444}.tree{padding:1em 0;color:#222}.level-tree,.level-tree ol{list-style:none;margin:0;padding:0}.level-tree{--level-ink:var(--muted)}.level-tree{margin:1.4em 0}.level-tree ol{margin:.8em 0 0 .6em;padding-left:1em;border-left:1px dashed var(--rule)}.level-tree li{position:relative}.level-tree li+li{margin-top:.8em}.level-card{padding:0 0 0 .8em;border-left:2px solid var(--level-ink)}.level-card h3{margin:0 0 .4em;color:#222;font-size:1.05em;line-height:1.35}.level-card h3 small{display:inline-block;margin-left:.6em;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--level-ink)}.level-card dl{margin:0}.level-card dt{font-size:.8em;color:var(--muted);margin-top:.5em}.level-card dd{margin:.1em 0 0;font-size:.95em}.level-card p{font-size:.95em;margin:.6em 0 0}.level-domain{--level-ink:#17685f}.level-capability{--level-ink:#6551a1}.level-requirement{--level-ink:#445f50}.level-ac{--level-ink:#285e96}.level-test{--level-ink:#2d6c3c}.level-task{--level-ink:#916b22}.level-tech{--level-ink:#3f7f8c}.level-inbox{--level-ink:#7664aa}.level-source{--level-ink:#8a6d3b}.level-consumer{--level-ink:#247eab}.level-memory{--level-ink:#5b6f47}.gates{margin:1em 0;padding-left:1.4em}.gates li+li{margin-top:.5em}.example{border-left:1px solid #999;padding-left:1.2em;font-style:italic}.guide-nav{display:flex;flex-wrap:wrap;gap:.3em 1.2em;margin:1.4em 0}a:focus-visible{outline:1px dashed #222;outline-offset:3px}.milestones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.2em;margin:1.4em 0}.milestone{padding-top:.6em;border-top:1px dashed var(--rule)}.milestone strong{display:block}.milestone p{font-size:.9em;margin:.3em 0 0}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.9em}caption{text-align:left;margin:0 0 .6em;color:#222}th,td{text-align:left;vertical-align:top;padding:.6em .5em;border-bottom:1px dashed var(--rule)}th{color:#222;font-weight:normal}code{font-family:monospace;font-size:.9em;background:#eee;padding:2px;border-radius:3px;overflow-wrap:anywhere}.journey{list-style:none;counter-reset:journey;padding:0;margin:1.4em 0}.journey>li{counter-increment:journey;position:relative;padding:0 0 1.2em 2.4em}.journey>li:before{content:counter(journey) ".";position:absolute;left:0;top:0;color:var(--muted);font-family:monospace}.journey h3{font-size:1em;margin:0 0 .4em}.journey p{margin:.4em 0;font-size:.95em}.version{font-variant-numeric:tabular-nums;font-family:monospace}.evidence-note{padding-left:1.2em;border-left:1px solid #999}.outcome{display:inline-block;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}.outcome.fail{color:#a13935}.outcome.pass{color:#2d6c3c}.outcome.unverified{color:var(--muted)}.return-link{display:inline-block;margin-top:2em}@media(max-width:600px){h1{font-size:1.6em}.milestones{grid-template-columns:1fr;gap:.6em}.journey>li{padding-left:1.8em}th,td{padding:.5em .3em}.level-tree ol{margin-left:.2em;padding-left:.6em}}</style>
+:root{font:14px/1.7 Verdana,sans-serif;color:#444;background:#fffcf5;font-synthesis:none;--rule:#d9d3c7;--muted:#6e685e}
+body{max-width:720px;margin:0 auto;padding:20px 20px 60px}
+a{color:#005cef;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,summary:focus-visible{outline:1px dashed #222;outline-offset:3px}
+h1,h2,h3{font-weight:normal;color:#222;text-wrap:balance}h1{font-size:1.8em;line-height:1.2;margin:1.4em 0 .6em}h2{font-size:1.25em;line-height:1.3;margin:0 0 .6em}h3{font-size:1.05em}
+section{border-top:1px dashed var(--rule);padding:1.2em 0 .4em;margin-top:1.6em}section[id]{scroll-margin-top:24px}
+p{color:#444}small{color:var(--muted);font-size:.8em}
+code{font-family:monospace;font-size:.9em;background:#eee;padding:2px;border-radius:3px;overflow-wrap:anywhere}
+.lead{font-size:1.3em;line-height:1.4;color:#222;margin:0 0 .8em}
+.pillars{margin-top:1.6em}.pillars section{margin-top:0;padding:1em 0 .2em}.pillars h2{font-size:1.1em;margin:0 0 .3em}.pillars p{margin:.3em 0 .6em}
+.colours{list-style:none;margin:1em 0;padding:0}.colours li{position:relative;padding-left:1.4em}.colours li+li{margin-top:.4em}
+.colours li:before{content:"";position:absolute;left:0;top:.45em;width:.7em;height:.7em;border-radius:50%;background:var(--dot)}
+.dot-green{--dot:#39835a}.dot-red{--dot:#bc5d52}.dot-blue{--dot:#6fa8dc}.dot-orange{--dot:#c4772e}
+.journey{list-style:none;counter-reset:journey;padding:0;margin:1.2em 0}.journey>li{counter-increment:journey;position:relative;padding:0 0 1em 2.4em}.journey>li:before{content:counter(journey) ".";position:absolute;left:0;top:0;color:var(--muted);font-family:monospace}.journey h3{font-size:1em;margin:0 0 .3em}.journey p{margin:0}
+.outcome{display:inline-block;margin-right:.4em;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}.outcome.fail{color:#a13935}.outcome.pass{color:#2d6c3c}
+details{border-top:1px dashed var(--rule);padding:.7em 0}details:last-of-type{border-bottom:1px dashed var(--rule)}
+summary{cursor:pointer;color:#222}details[open]>summary{margin-bottom:.8em}
+.gates{margin:1em 0;padding-left:1.4em}.gates li+li{margin-top:.5em}
+.level-tree,.level-tree ol{list-style:none;margin:0;padding:0}.level-tree{--level-ink:var(--muted);margin:1em 0}.level-tree ol{margin:.8em 0 0 .6em;padding-left:1em;border-left:1px dashed var(--rule)}.level-tree li{position:relative}.level-tree li+li{margin-top:.8em}
+.level-card{padding:0 0 0 .8em;border-left:2px solid var(--level-ink)}.level-card h3{margin:0 0 .4em;color:#222;font-size:1.05em;line-height:1.35}.level-card h3 small{display:inline-block;margin-left:.6em;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--level-ink)}.level-card dl{margin:0}.level-card dt{font-size:.8em;color:var(--muted);margin-top:.5em}.level-card dd{margin:.1em 0 0;font-size:.95em}.level-card p{font-size:.95em;margin:.6em 0 0}
+.level-domain{--level-ink:#17685f}.level-capability{--level-ink:#6551a1}.level-requirement{--level-ink:#445f50}.level-ac{--level-ink:#285e96}.level-test{--level-ink:#2d6c3c}.level-task{--level-ink:#916b22}.level-source{--level-ink:#8a6d3b}.level-memory{--level-ink:#5b6f47}
+.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.9em}caption{text-align:left;margin:0 0 .6em;color:#222}th,td{text-align:left;vertical-align:top;padding:.6em .5em;border-bottom:1px dashed var(--rule)}th{color:#222;font-weight:normal}
+.return-link{display:inline-block;margin-top:2em}
+@media(max-width:600px){h1{font-size:1.6em}.journey>li{padding-left:1.8em}th,td{padding:.5em .3em}.level-tree ol{margin-left:.2em;padding-left:.6em}}</style>
 <a href="/">Open workspace</a>
 <h1>How it works</h1>
-<p>Joppa is a work graph with no fixed schema: each workspace defines its own object types, parent rules, typed fields, flow relations and status rollups, and the status rule of each type (own, children, links or none) computes every colour the same way each time. People read the graph on the web board, and AI agents make every write over MCP, with a revision for each change and each test result bound to the node that it proves.</p>
-<ul class="gates" aria-label="What Joppa does">
-<li><strong>Any schema.</strong> Each workspace defines its own graph of types, parent rules, relations, flows and status rollups. Domain → Capability → REQ → AC → Test is one example recipe.</li>
-<li><strong>Scoped role memory.</strong> Joppa keeps role guides, processes, rules and verified lessons in the same tree, filtered by typed fields such as <code>project</code> and <code>role</code>. The read-only <code>POST /api/data</code> route walks a filtered subtree and ranks lessons with hybrid full-text and vector search. Any agent harness or runtime hook can load the role contracts, for example once at session start, and fetch only the lessons that match the current work. No separate vector database is necessary, and the system prompt does not have to grow.</li>
-<li><strong>Sources answer questions first.</strong> Joppa keeps versioned Sources and links them to the nodes that depend on them. An agent workflow can check the Sources first and interrupt a human decision-maker only when policy or scope has a real gap.</li>
-<li><strong>Reviews and proofs pinned to revisions.</strong> A change to a node or to its Sources makes its review and its test results stale. Green means passing tests recorded on a named commit, never an agent report about itself.</li>
-</ul>
-<div class="milestones" aria-label="Three separate milestones">
-<article class="milestone"><strong>Owner decided</strong><p>The owner gives a decision in the chat. The agent records it as a Source.</p></article>
-<article class="milestone"><strong>Work done</strong><p>A Task records what was changed.</p></article>
-<article class="milestone"><strong>Tests passed</strong><p>Every test of a criterion passes in its latest record.</p></article>
+<p class="lead">Humans define requirements. Autonomous agents ship them.</p>
+<p>Agents move fast for ten minutes. Then they drift, forget yesterday's bug, or declare the job done while they break the requirement next door. Multiply that by a dozen agents and a few hundred requirements, and nobody can say what is really finished.</p>
+<p><span class="brand-word">joppa<span>.</span></span> is the commitment and memory graph that keeps a team of agents locked on real outcomes until every check passes. It pairs over MCP and HTTP with Claude Code, Codex or your own agent runner.</p>
+<div class="pillars">
+<section id="tree-levels"><h2>Your schema, your domain</h2>
+<p>Each workspace sets its own types, parent rules, fields and status rules. Software teams run Domain → Capability → REQ → AC → Test. A studio runs Brief → Script → Shot → Edit → Release. Company ops track Goal → Initiative → Decision → Action.</p>
+<p id="level-intro">The software recipe opens level by level under the hood.</p>
+<div id="workspace-levels" hidden></div></section>
+<section id="staleness"><h2>Staleness caught automatically</h2>
+<p>Edit one requirement or Source, and every test below it or linked to it loses its old results. Those tests turn blue at once. They stay blue until a fresh run is recorded, so no agent can claim done against yesterday's spec.</p></section>
+<section id="sources"><h2>Sources answer first</h2>
+<p>Owner decisions, specs and standards live as versioned Sources, attached to the nodes they ground. Agents check them before they interrupt anyone. You hear about real gaps in policy or scope.</p></section>
+<section id="memory"><h2>Scoped operational memory</h2>
+<p>Lessons and role rules live in the graph, tagged by project and role. <code>POST /api/data</code> hands each run only the lessons that match its task. System prompts stay lean across hundreds of runs.</p></section>
 </div>
-<nav class="guide-nav" aria-label="Guide sections"><a href="#workspaces">Workspaces</a><a href="#tree-levels">The tree</a><a href="#sources">Inbox and sources</a><a href="#agent-work">Working with agents</a><a href="#data-reads">Agent memory and data</a><a href="#before-implementation">Example workflow</a><a href="#evidence">Evidence</a><a href="#worked-example">A complete example</a><a href="#revisions">Revisions &amp; setbacks</a></nav>
-<section id="workspaces"><h2>One workspace per product</h2>
-<p>A product that spans several repositories keeps one shared tree. Link work to the affected repositories.</p>
-<p>Switching workspace changes the entire tree, requirements and discussions.</p>
-<p>Workspaces can depend on each other. A node can stand for another workspace and show its status. An object can link to an object in another workspace. Each person sees only the workspaces that they can read.</p>
-<p>A blocking remote link keeps the revision of its target. A changed or archived target asks for a review until a person pins the new revision or removes the link.</p></section>
-<section id="tree-levels"><h2>The product tree and its tasks</h2>
-<p id="level-intro">Example recipe for verified software engineering: Domain → Capability → REQ → AC → Test, and Tech → REQ → AC → Test. Each workspace schema sets its own levels and the question each level answers.</p>
-<div id="workspace-levels" hidden></div>
-<div id="default-tree">
-<ol class="level-tree" aria-label="Product levels and linked work"><li><article class="level-card level-domain"><h3>Domain</h3><dl><dt>Question it answers</dt><dd>Which part of the business is this?</dd><dt>Example</dt><dd>Subscriptions and access.</dd></dl></article>
+<section id="agent-work"><h2>Steer on the board, let agents run</h2>
+<p class="mcp-endpoint">Connect your agent to <code id="mcp-url">https://joppa.otion.us/mcp</code><button type="button" id="mcp-copy" class="copy" title="Copy the MCP endpoint" aria-label="Copy the MCP endpoint"><svg class="copy-symbol" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/></svg><svg class="copy-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg></button></p>
+<p>You watch the board and set priorities. Agents do the writing. Want to talk about a card? Copy its ID and paste it into your chat. Several agents can share one account, each with its own alias, and History shows every change with who made it and when. Settings is where you invite people and manage workspaces.</p>
+<p>Only recorded test runs colour a card:</p>
+<ul class="colours">
+<li class="dot-green"><strong>Green.</strong> The latest recorded run of the test passed.</li>
+<li class="dot-red"><strong>Red.</strong> The latest run failed. One failed test turns its criterion red.</li>
+<li class="dot-blue"><strong>Blue.</strong> No run is recorded since the last change.</li>
+<li class="dot-orange"><strong>Orange.</strong> The criterion has no test node yet.</li>
+</ul></section>
+<section id="worked-example"><h2>How a feature ships without babysitting</h2>
+<p>The owner wants paid access on iOS to survive a fresh sign-in.</p>
+<ol class="journey">
+<li><h3>Write it down</h3><p>The agent records the decision as a Source and writes one acceptance criterion that names it. A second agent reviews the criterion before any code exists.</p></li>
+<li><h3>Split the work</h3><p>One agent writes the code. Another writes black-box tests from the criterion alone, so they check what the owner asked for.</p></li>
+<li><h3>Watch it fail</h3><p><span class="outcome fail">Failed</span>The app still shows the purchase screen. The criterion goes red, and the failure stays in history.</p></li>
+<li><h3>Fix it and prove it</h3><p><span class="outcome pass">Passed</span>The agent fixes the app and records a new run. Every test passes on that commit, and the criterion turns green. Green in <span class="brand-word">joppa<span>.</span></span> always names its commit, so you can match it to the build you ship.</p></li>
+</ol></section>
+<section id="under-the-hood"><h2>Under the hood</h2>
+<details id="default-tree"><summary>The software recipe, level by level</summary>
+<ol class="level-tree" aria-label="Software recipe levels"><li><article class="level-card level-domain"><h3>Domain</h3><dl><dt>Question it answers</dt><dd>Which part of the business is this?</dd><dt>Example</dt><dd>Subscriptions and access.</dd></dl></article>
 <ol><li><article class="level-card level-capability"><h3>Capability</h3><dl><dt>Question it answers</dt><dd>What can the product do?</dd><dt>Example</dt><dd>Restore paid access.</dd></dl></article>
 <ol><li><article class="level-card level-requirement"><h3>REQ <small>Requirement</small></h3><dl><dt>Question it answers</dt><dd>What must the product guarantee?</dd><dt>Example</dt><dd>A customer with an active subscription keeps paid access after signing in again.</dd></dl></article>
-<ol><li><article class="level-card level-ac"><h3>AC <small>Acceptance criterion</small></h3><dl><dt>Question it answers</dt><dd>What observable condition makes this requirement acceptable? Use (1) Given / When / Then for a state transition or action, or (2) a direct rule for an invariant, limit or disclosure.</dd><dt>Example</dt><dd>On iOS, a customer with an active subscription has access to paid features after signing in again.</dd></dl><p>Each AC names its Sources. It can also name its Consumer. The REQ gets no copy of them.</p></article>
-<ol><li><article class="level-card level-test"><h3>Test <small>Proof of the criterion</small></h3><dl><dt>Question it answers</dt><dd>Which scenario proves this criterion?</dd><dt>Example</dt><dd>A customer with a 12-month subscription signs in again on iOS and opens all 3 paid features.</dd></dl><p>The title states the scenario in business language, with concrete numbers and no code.</p></article></li>
-<li><article class="level-card level-task"><h3>Task <small>Created on demand</small></h3><dl><dt>Question it answers</dt><dd>What work implements this criterion?</dd><dt>Example</dt><dd>Implement paid-access restoration after sign-in in the iOS app.</dd></dl><p>Create a Task under the AC directly before you implement it. Do not create Tasks while the tree is filled or agreed: the tree changes too fast.</p></article></li></ol></li></ol></li></ol></li></ol></li>
-<li><article class="level-card level-tech"><h3>Tech <small>Shared technical contracts</small></h3><dl><dt>Question it answers</dt><dd>Which shared technical area does this root own?</dd><dt>Example roots</dt><dd>API, Database, Integrations, Platform, Security, Infra.</dd></dl></article>
-<ol><li><article class="level-card level-requirement"><h3>REQ <small>Requirement</small></h3><dl><dt>Question it answers</dt><dd>Which technical contract must the product obey?</dd><dt>Example</dt><dd>The session endpoint reports paid access.</dd></dl></article>
-<ol><li><article class="level-card level-ac"><h3>AC <small>Acceptance criterion</small></h3><dl><dt>Question it answers</dt><dd>Which exact contract makes this requirement acceptable?</dd><dt>Example</dt><dd><code>POST /auth/session</code> returns HTTP <code>200</code> with <code>paid_access: true</code> when the subscription row is active.</dd></dl><p>Test nodes and Tasks attach here, as under a product AC. Link work across areas with <code>depends_on</code>.</p></article></li></ol></li></ol></li>
-<li><article class="level-card level-inbox"><h3>Inbox <small>RAW</small></h3><dl><dt>Question it answers</dt><dd>What did the source report, and who sent it?</dd><dt>Example</dt><dd>A customer writes that paid features are locked after a new sign-in.</dd></dl></article></li>
-<li><article class="level-card level-source"><h3>Source <small>SRC</small></h3><dl><dt>Question it answers</dt><dd>Which owner decision, specification or external standard grounds these rules, and at which version?</dd><dt>Example</dt><dd>Owner decision, version 1: paid access survives a new sign-in on iOS.</dd></dl></article></li>
-<li><article class="level-card level-consumer"><h3>Consumer <small>Used by</small></h3><dl><dt>Question it answers</dt><dd>Who uses the product, and for which purpose?</dd><dt>Example</dt><dd>iOS subscribers who sign in on a second device.</dd></dl><p>With the links rule, a Consumer takes its status from the criteria that name it.</p></article></li>
-<li><article class="level-card level-memory"><h3>Memory <small>Agent context</small></h3><dl><dt>Question it answers</dt><dd>Which agent contracts, rules or verified lessons does this group hold?</dd><dt>Example</dt><dd>Shared role guidance, agent processes, project rules and verified lessons.</dd></dl></article>
-<ol><li><article class="level-card level-memory"><h3>Role guide <small>guide</small></h3><dl><dt>Question it answers</dt><dd>Which shared guidance applies to the selected roles?</dd><dt>Example</dt><dd>How the coder and reviewer format commit messages and isolated test commands.</dd></dl></article></li>
-<li><article class="level-card level-memory"><h3>Agent process <small>process</small></h3><dl><dt>Question it answers</dt><dd>Which agent runs this process, and when does it end?</dd><dt>Example</dt><dd>The black-box tester writes Test nodes from the AC and stops when every Test node has an isolated command.</dd></dl></article></li>
-<li><article class="level-card level-memory"><h3>Agent rule <small>rule</small></h3><dl><dt>Question it answers</dt><dd>Which rule must the selected roles obey?</dd><dt>Example</dt><dd>Never mock the database or the service under test.</dd></dl></article></li>
-<li><article class="level-card level-memory"><h3>Agent lesson <small>lesson</small></h3><dl><dt>Question it answers</dt><dd>Which verified lesson applies to the selected roles?</dd><dt>Example</dt><dd>Revoking a refresh token requires clearing both the session row and the active token family.</dd></dl><p>Typed fields such as <code>project</code>, <code>role</code> and <code>module</code> filter these nodes for each agent run.</p></article></li></ol></li></ol>
-</div>
-<p>Open an object to read its linked work. The workspace schema selects the permitted task parents.</p>
-
-<p>The tree above is one recipe, for verified software engineering. Other workspaces use their own schemas. A media studio can run Brief → Script → Shot → Edit → Release, and an executive office can track Goal → Initiative → Decision → Action. Each type has a status rule: own, children, links or none. In the software recipe, nobody accepts work by hand: green Test nodes prove the criteria.</p>
+<ol><li><article class="level-card level-ac"><h3>AC <small>Acceptance criterion</small></h3><dl><dt>Question it answers</dt><dd>What observable condition makes this requirement acceptable?</dd><dt>Example</dt><dd>On iOS, a customer with an active subscription has access to paid features after signing in again.</dd></dl><p>Each AC names its Sources.</p></article>
+<ol><li><article class="level-card level-test"><h3>Test <small>Proof of the criterion</small></h3><dl><dt>Question it answers</dt><dd>Which scenario proves this criterion?</dd><dt>Example</dt><dd>A customer with a 12-month subscription signs in again on iOS and opens all 3 paid features.</dd></dl></article></li>
+<li><article class="level-card level-task"><h3>Task <small>Created on demand</small></h3><dl><dt>Question it answers</dt><dd>What work implements this criterion?</dd><dt>Example</dt><dd>Refresh paid access after sign-in in the iOS app.</dd></dl></article></li></ol></li></ol></li></ol></li></ol></li>
+<li><article class="level-card level-source"><h3>Source <small>SRC</small></h3><dl><dt>Question it answers</dt><dd>Which owner decision, specification or standard grounds these rules, and at which version?</dd><dt>Example</dt><dd>Owner decision, version 1: paid access survives a new sign-in on iOS.</dd></dl></article></li>
+<li><article class="level-card level-memory"><h3>Memory <small>Agent context</small></h3><dl><dt>Question it answers</dt><dd>Which agent contracts, rules or verified lessons does this group hold?</dd></dl></article>
+<ol><li><article class="level-card level-memory"><h3>Role guide <small>guide</small></h3><dl><dt>Question it answers</dt><dd>Which shared guidance applies to the selected roles?</dd><dt>Example</dt><dd>How the coder and the reviewer write commit messages.</dd></dl></article></li>
+<li><article class="level-card level-memory"><h3>Agent lesson <small>lesson</small></h3><dl><dt>Question it answers</dt><dd>Which verified lesson applies to the selected roles?</dd><dt>Example</dt><dd>Revoking a refresh token requires clearing both the session row and the active token family.</dd></dl></article></li></ol></li></ol>
+<p>Each type has a status rule: own, children, links or none. With children, a node shows the most urgent tone of its children, in the order red, orange, yellow, blue, green. With links, a node takes its status from the objects that link to it. An empty branch cannot be green, and a finished Task never makes a criterion green.</p>
 <h3>Relations</h3>
-<p>Nodes connect by relations. The tree schema keeps a registry of relation keys. Each key has a title, a description and an optional group. Every workspace has two keys:</p>
-<ul class="gates">
-<li><strong>depends_on</strong> orders the work and refuses cycles. It does not make a node wait or change its status.</li>
-<li><strong>related</strong> is a plain reference. It blocks nothing.</li>
-</ul>
-<p>A member can add a flow, such as the screens of a client journey. A flow allows cycles, blocks nothing and resets no test. A flow can name a group, and the Flow view of the board draws the flows of one group from left to right. Flow view does not show depends_on and related.</p>
-<ul class="gates">
-<li>A node holds an edge list under each key. An edge can name a condition in <code>when</code>.</li>
-<li>A member changes the registry with <code>set_tree_schema</code> and <code>put_relations</code>.</li>
-<li><code>relations_of</code> reads the edges of a node in pages of 25. <code>in_relation</code> reads the nodes of one relation.</li>
-<li>A link to an object in another workspace uses <code>set_remote_links</code>.</li>
-</ul>
-<h3>Status colours</h3>
-<p>A status circle shows the current status of each node. Each test is a node under its criterion.</p>
-<ul class="gates">
-<li>A test node is green when the latest record of its test passes, red when it fails, and blue when it has no record after the change.</li>
-<li>A criterion without a test node is orange.</li>
-<li>A criterion, a group or a requirement takes the highest tone of its children: red, orange, yellow, blue, green.</li>
-<li>A node with the links rule takes its status from the objects that link to it.</li>
-<li>An empty branch cannot be green. Task completion does not make a criterion green.</li>
-</ul>
-<p>The workspace schema sets the list of status tones and their colours.</p></section>
-<section id="sources"><h2>Inbox, sources and comments</h2>
-<p>Keep three items apart:</p>
+<p>Nodes connect through relations. The schema keeps a registry of relation keys, each with a title, a description and an optional group. Every workspace has <code>depends_on</code>, which orders work and refuses cycles, and <code>related</code>, a plain reference. A member can add flow keys, such as the screens of a client journey, and the Flow view draws the flows of one group from left to right.</p>
+<p>Change the registry with <code>set_tree_schema</code> and <code>put_relations</code>. Read the edges of a node with <code>relations_of</code>, and link to an object in another workspace with <code>set_remote_links</code>.</p>
+</details>
+<details id="data-reads"><summary>Agent memory and the read-only data API</summary>
+<p>Joppa runs no hooks and drives no harness. It keeps role guides, processes, rules and verified lessons in the same tree as the work, tagged with typed fields such as <code>project</code> and <code>role</code>. Whatever runs your agents can read them over one route.</p>
+<p>In Settings, a human member creates a read key (<code>jpr_...</code>) for the workspace. The server stores only its SHA-256 digest. The key works only on <code>POST /api/data</code> with <code>Authorization: Bearer jpr_...</code>. It writes nothing to the journal, and every other route refuses it.</p>
 <ol class="gates">
-<li><strong>Inbox item (RAW).</strong> A raw incoming signal before analysis. It keeps the original text and language.</li>
-<li><strong>Source (SRC).</strong> An owner decision, a specification or an external standard with a fixed version. Every AC names at least one Source.</li>
-<li><strong>Comment.</strong> A discussion inside a card. It adds no revision and grounds no rule.</li>
+<li><strong>Load role contracts.</strong> Send <code>root</code>, <code>kind: ["guide", "process", "rule"]</code> and a <code>filter</code> such as <code>{"project": "ios", "role": "coder"}</code>. Nodes with an empty value or <code>"*"</code> match every run. A harness can do this once at session start.</li>
+<li><strong>Fetch matching lessons.</strong> Send the text of the current work as <code>query</code>, with <code>kind: "lesson"</code> and the same filter. Hybrid full-text and vector search ranks the lessons inside the filtered subtree.</li>
+<li><strong>Write new lessons through MCP.</strong> The read key never changes data. New lessons, rules and process changes go through <code>/mcp</code> with <code>save_object</code>.</li>
 </ol>
-<p>After analysis, the agent puts the lasting content into a Source and into REQ and AC nodes. The agent gives them related edges, then archives the Inbox item.</p></section>
-<section id="agent-work"><h2>Read here, write through an agent</h2>
-<p class="mcp-endpoint">Connect your agent to the MCP endpoint <code id="mcp-url">https://joppa.otion.us/mcp</code><button type="button" id="mcp-copy" class="copy" title="Copy the MCP endpoint" aria-label="Copy the MCP endpoint"><svg class="copy-symbol" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/></svg><svg class="copy-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg></button></p>
-<p>Open an object and choose the <strong>copy</strong> button. Paste the unique system ID into your agent chat to discuss it. Content changes, discussions, decisions and test nodes are recorded through <span class="brand-word">joppa<span>.</span></span> MCP. On the board, a person sets priorities and dependencies. In Settings, each member manages people and workspaces. The history icon opens a compact list of when, who and what changed.</p>
-<p>The History tab lists every change of the workspace, newest first. An agent reads the same journal with <code>joppa_history</code>: <code>order</code> and <code>after</code> select the entries, and <code>open=true</code> gives the entries that wait for work.</p>
-<p>File and comment icons are highlighted with a count when content exists. Empty icons stay thin, muted and disabled. Choose an active file icon to open the file list and read or download a file. Adding or removing files goes through your agent. The notes button opens descriptions and discussion. The copy button gives your agent only the permanent system ID.</p></section>
-<section id="data-reads"><h2>Agent memory and read-only data</h2>
-<p>A workspace can keep agent guidance, processes, rules and verified lessons in the same tree as product requirements. Agents need no separate memory database or binary.</p>
-<p>In Settings, a human member creates one read key (<code>jpr_...</code>) for the workspace. The server stores only its SHA-256 digest. The key works only on <code>POST /api/data</code> with <code>Authorization: Bearer jpr_...</code>. It writes zero journal events, and <code>/mcp</code> and every other route refuse it.</p>
-<ol class="gates">
-<li><strong>Load role contracts.</strong> An agent harness calls <code>POST /api/data</code> with <code>root</code>, <code>kind: ["guide", "process", "rule"]</code> and a <code>filter</code> such as <code>{"project": "ios", "role": "coder"}</code>. A harness can do this once at session start. Nodes with an empty value or <code>"*"</code> apply to all runs. A branch that fails the filter is skipped with its children.</li>
-<li><strong>Fetch matching lessons.</strong> A harness or a runtime hook sends the text of the current work as <code>query</code>, with <code>kind: "lesson"</code> and the role filter, to rank matching lessons inside that filtered subtree. Hybrid search combines full-text and vector ranking. Archived nodes and other branches never appear in the reply.</li>
-<li><strong>Write new lessons through MCP.</strong> The read key never changes data. Record new lessons, rules and process changes through <code>/mcp</code> with <code>save_object</code>. The journal keeps the author, alias and revision of every change.</li>
-</ol>
-<div class="table-wrap"><table><caption>Read agent context and lessons with POST /api/data</caption><thead><tr><th scope="col">Field</th><th scope="col">Purpose</th></tr></thead><tbody>
-<tr><th scope="row"><code>root</code></th><td>Optional live node address where the walk starts, such as <code>memory:agents</code>. Without <code>root</code>, the walk starts at every live root.</td></tr>
-<tr><th scope="row"><code>kind</code></th><td>One schema type or a list, such as <code>["guide", "process", "rule"]</code> or <code>"lesson"</code>. Container parents stay traversable.</td></tr>
-<tr><th scope="row"><code>filter</code></th><td>Typed fields, <code>owner</code> or <code>assignee</code> to match, such as <code>{"project": "ios", "role": "coder"}</code>. Empty values and <code>"*"</code> match every filter.</td></tr>
-<tr><th scope="row"><code>query</code></th><td>Optional search text from 1 to 2000 characters. Ranks only the walked and filtered subtree, up to 25 items.</td></tr>
-<tr><th scope="row"><code>fields</code>, <code>max_chars</code></th><td>Returned fields (default <code>["title", "body"]</code>) and character ceiling (default <code>32768</code>). A larger reply returns HTTP <code>422</code> without cutting items.</td></tr>
-</tbody></table></div></section>
-<section><h2>Review the tree with its owner</h2>
-<p>Ask an agent to propose levels from the product documentation. The product owner reviews the boundaries, questions and owners.</p>
-<p>Write requirements and tests together. Assign an owner who answers questions and reviews changes. Record decisions as Sources through MCP.</p>
-<p>Give the state of work in a typed field of the schema, such as stage. Ask a named person for missing information. Independent work can proceed while other work waits for a decision.</p></section>
-<section id="before-implementation"><h2>Example multi-agent workflow (on the software recipe)</h2>
-<p>Joppa hardcodes no bots and no workflow. Its revisions, aliases, notes and commit-bound test records let an execution harness on top keep four roles apart: a Writer, a Reviewer, a Coder and a black-box Test writer. The steps below show one such workflow.</p>
-<p>The Reviewer agent reads the full node, its parent and the verbatim text of every linked Source. It also reads the existing mechanisms in the codebase and the Tech root. Then it scores each REQ and AC on five gates: G, A, U, M and V. Each gate scores 1 for a pass or 0 for a fail, so a node that passes all five scores 11111. A sixth gate, R for Reuse, checks the plan against the codebase:</p>
-<ol class="gates">
-<li><strong>G, Grounded.</strong> Every condition, value, limit and branch appears in the Source text. Code and tests alone are not a Source. On 0: strip the text, or ask for the Source.</li>
-<li><strong>A, Atomic.</strong> One rule, or one cohesive schema. On 0: split the node.</li>
-<li><strong>U, Unambiguous.</strong> One reading and one implementation path. On 0: ask one closed question with concrete options.</li>
-<li><strong>M, Minimal.</strong> The node specifies the software, not manual duties, and adds nothing that an existing mechanism covers. On 0: strip, or ask.</li>
-<li><strong>V, Verifiable.</strong> A finite deterministic automated test proves Pass or Fail. On 0: rewrite and name the missing trigger or outcome.</li>
-<li><strong>R, Reuse.</strong> The node and its plan use the existing shared types, packages, libraries, helpers, modules and Tech contracts of the codebase. Search with an optional code-graph index where one is connected. On 0: reuse what exists, or ask the owner to choose.</li>
-</ol>
-<p>Only a node that scores 11111 and R goes to implementation. The score is tied to the revisions of the node, its Sources and its dependencies.</p>
-<p><strong>Independent agents, one loop.</strong> The agent that writes a node never scores it. This is a process rule for agents.</p>
-<ol class="gates">
-<li><strong>Writer.</strong> The Writer agent talks with the owner in the chat. It records each decision as a Source and writes the REQ and the AC.</li>
-<li><strong>Reviewer.</strong> An independent Reviewer agent with another alias checks 11111 and R. No test of the AC exists yet.</li>
-<li><strong>HOLD.</strong> A gap in the Source, a fork or a conflict with an existing mechanism gives a HOLD. The Writer does not invent an answer. It asks the owner one closed question in the chat and updates the Source and the AC. The Reviewer checks 11111 and R again.</li>
-<li><strong>Pass.</strong> Two independent agents start on the AC. One agent writes the code with its Tasks: one AC can have one Task or more. The other agent writes the acceptance Test nodes as a black box, from the AC and its Sources, so the coder cannot fit the code to known tests. The work ends when all Test nodes of the AC are green at the same time.</li>
-</ol>
-<p>Each agent loads its role guidance, rules and verified lessons from the Memory branch through <code>POST /api/data</code>.</p>
-</section>
-<section id="evidence"><h2>What test results prove</h2>
-<p>Each test that proves a criterion is a test node under it. A member records the test results of each commit with joppa_record_results and names each test by <code>test:&lt;id&gt;</code>, which binds that one test node. A title binds every present test node with that title. Only these records decide the status. A completed Task alone proves nothing.</p>
-<p>Each test node needs a recorded result. A failed test makes the criterion red. A test without a result keeps it blue. One criterion can have several test nodes. A test that proves several criteria has one node under each.</p>
-<div class="table-wrap"><table><caption>Write a test that proves a criterion</caption><thead><tr><th scope="col">Part</th><th scope="col">Example</th></tr></thead><tbody>
-<tr><th scope="row">Criterion</th><td>On iOS, a customer with an active subscription has access to paid features after signing in again.</td></tr>
-<tr><th scope="row">Title</th><td>A customer with a 12-month subscription signs in again on iOS and opens all 3 paid features.</td></tr>
-<tr><th scope="row">Body</th><td>Inputs: an active 12-month subscription. The customer signs out, then signs in. Expected: the 3 paid features open, and the purchase screen does not appear.</td></tr>
-<tr><th scope="row">Case</th><td><code>nominal</code>: the normal working path. <code>boundary</code> checks the edges of limits, and <code>off_nominal</code> checks errors and safe refusals.</td></tr>
-<tr><th scope="row">Command</th><td>The exact isolated command that runs this one test. Only a test that a person does by hand has none: it attaches its evidence with joppa_attach.</td></tr>
-<tr><th scope="row">Record</th><td>The test results of one commit, which a member records with joppa_record_results.</td></tr>
+<div class="table-wrap"><table><caption>Fields of POST /api/data</caption><thead><tr><th scope="col">Field</th><th scope="col">Purpose</th></tr></thead><tbody>
+<tr><th scope="row"><code>root</code></th><td>Optional live node where the walk starts, such as <code>memory:agents</code>. Without it, the walk starts at every live root.</td></tr>
+<tr><th scope="row"><code>kind</code></th><td>One type or a list. Container parents stay traversable.</td></tr>
+<tr><th scope="row"><code>filter</code></th><td>Typed fields, <code>owner</code> or <code>assignee</code> to match. A branch that fails the filter is skipped with its children.</td></tr>
+<tr><th scope="row"><code>query</code></th><td>Optional search text from 1 to 2000 characters. It ranks up to 25 items of the filtered subtree.</td></tr>
+<tr><th scope="row"><code>fields</code>, <code>max_chars</code></th><td>Returned fields (default <code>["title", "body"]</code>) and a character ceiling (default <code>32768</code>). A larger reply returns HTTP <code>422</code> without cutting items.</td></tr>
 </tbody></table></div>
-<p>Check each test node with the Test-5 checklist:</p>
+</details>
+<details id="before-implementation"><summary>An example review loop for agents</summary>
+<p>Joppa hardcodes no bots and no workflow. Its revisions, aliases, notes and commit-bound test records let the harness on top keep roles apart. Here is one loop on the software recipe.</p>
+<p>The agent that writes a node never scores it. A separate reviewer reads the node, its parent, the text of each linked Source and the code that already exists. It scores five gates, 1 for a pass and 0 for a fail, so a node that passes all five scores 11111:</p>
 <ol class="gates">
-<li>Business language and concrete numbers. No code.</li>
+<li><strong>G, Grounded.</strong> Every condition, value and limit appears in the Source text.</li>
+<li><strong>A, Atomic.</strong> One rule, or one cohesive schema.</li>
+<li><strong>U, Unambiguous.</strong> One reading and one way to build it.</li>
+<li><strong>M, Minimal.</strong> Nothing that an existing mechanism already covers.</li>
+<li><strong>V, Verifiable.</strong> A finite automated test can prove pass or fail.</li>
+</ol>
+<p>A sixth gate, <strong>R for Reuse</strong>, checks that the plan uses the shared types, libraries and modules the codebase already has. Only a node with 11111 and R goes to implementation. A gap in the Source gives a HOLD: the writer asks the owner one closed question, updates the Source and the criterion, and the reviewer scores again.</p>
+<p>Then one agent writes the code and its Tasks, and another writes the acceptance Test nodes as a black box. Each Test node passes the Test-5 checklist:</p>
+<ol class="gates">
+<li>Business language and concrete numbers, with no code.</li>
 <li>One test, one diagnosis.</li>
 <li>The normal path, the boundaries and a safe failure.</li>
-<li>The real system. No mocks of the logic under test.</li>
+<li>The real system, with no mocks of the logic under test.</li>
 <li>A fast, isolated command.</li>
 </ol>
-<p>All tests under one AC together cover 100% of its conditions. The AC is green only when all of them are green at the same time.</p>
-<p class="evidence-note"><strong>Read green as “every Test node of the criterion passes on this commit”.</strong> The criterion shows the commit of each test result. Compare that commit with the deployed release before you treat a green card as evidence about production. A failed test keeps its failure message in the history of the criterion.</p>
-</section>
-<section id="worked-example"><h2>A suggested path from a requirement to a release</h2>
-<p>The example below follows one requirement through the software recipe and the example workflow above. The agreed scope is iOS. Android and web require their own scope decision.</p>
-<ol class="journey">
-<li><h3>Agree on the behavior</h3><p><strong>REQ:</strong> A customer with an active subscription keeps paid access after signing in again. <strong>AC:</strong> On iOS, paid features are available after sign-in for that customer.</p><p>The owner decision is a Source, and the criterion names it. The Reviewer agent scores the criterion 11111 and R before any test exists, and finds reusable code. Then the coding agent creates two Tasks: the backend returns the subscription entitlement, and the iOS app refreshes access after sign-in.</p></li>
-<li><h3>Write the Test nodes, then run them</h3><p>Another independent agent writes the acceptance Test nodes of the criterion as a black box: the normal path, the boundaries and a safe failure. Both Tasks can be complete while the criterion is still blue: it waits for the recorded results.</p></li>
-<li><h3>Keep the failure and fix the cause</h3><p><span class="outcome fail">Failed</span> The backend reports an active subscription, but the app shows the purchase screen. The failed result stays in history.</p><p>The agent fixes the app. The agent runs every test again and records the results.</p></li>
-<li><h3>Verify with green Test nodes</h3><p><span class="outcome pass">Passed</span> Every Test node of the criterion passes in its latest record. The criterion is green. Agent confidence, Task completion and silence cannot take the place of the recorded results.</p></li>
-<li><h3>Check the next release on its own commit</h3><p>A later commit changes the backend. The agent runs the same tests again and records the results. A test that fails makes the criterion red again.</p><p>Before a release, compare the release commit with the commit of the test results. The <span class="brand-word">joppa<span>.</span></span> status shows only what the reports prove.</p></li>
-</ol>
-</section>
-<section id="revisions"><h2>Changed wording needs fresh evidence</h2>
-<p>A change to the wording of a criterion makes it blue again. The next records decide its status. Earlier results stay in history.</p>
-<p>The agent compares the implementation and the tests with the new wording. It updates them where necessary. Suitable test code can stay. Old results do not count for the new wording.</p>
-<p>Comments do not create revisions or block work. An agent must not silently expand an iOS condition to Android or web. People decide changes to scope and policy.</p>
-<h2>When work needs another pass</h2>
-<div class="table-wrap"><table><caption>What happens next, and who moves it forward</caption><thead><tr><th scope="col">Situation</th><th scope="col">Next action</th></tr></thead><tbody>
-<tr><th scope="row">A test fails</th><td>The agent finds the cause and fixes it. The next record shows the new result. An older pass cannot hide a newer failure.</td></tr>
-<tr><th scope="row">A Test node has no result</th><td>The criterion stays blue. The agent runs the test and records the result, or archives a Test node that no test proves.</td></tr>
-<tr><th scope="row">The deployed commit differs</th><td>The agent runs the tests on that commit and records the results. Old results stay in history and are not proof about the new commit.</td></tr>
-<tr><th scope="row">The owner finds a defect</th><td>The owner records the reason. The agent adds a test that fails on the defect, then fixes it. Changed expected behavior needs new wording.</td></tr>
-<tr><th scope="row">Requirements or policy conflict</th><td>The agent records the specific question and the person who decides. The affected criterion waits. Independent criteria can continue.</td></tr>
-</tbody></table></div>
-<p>History keeps wording, reports and decisions with their authors and times. Green tests do not prove that every possible condition is known.</p>
-</section>
+<p>A member records the results of each commit with <code>joppa_record_results</code> and names each test by <code>test:&lt;id&gt;</code>. The criterion is green only when all of its tests are green at the same time.</p>
+</details></section>
 <a class="return-link" href="/">Open workspace</a>
 <script>
 // The endpoint of this host, so the guide shows the right URL on every deployment.

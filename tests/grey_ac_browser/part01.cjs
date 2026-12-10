@@ -29,7 +29,7 @@ test('suggested-method: the guide reads custom workspace levels and questions', 
     await f.page.locator('#workspace-levels #level-entry').waitFor();
     assert.equal(await f.page.locator('h1').innerText(), 'How it works');
     assert.equal(await f.page.title(), 'How it works · joppa');
-    assert.ok((await f.page.locator('h1 + p').innerText()).startsWith('Joppa is a work graph with no fixed schema:'));
+    assert.equal(await f.page.locator('h1 + p').innerText(), 'Humans define requirements. Autonomous agents ship them.');
     assert.deepEqual(await f.page.locator('a[href^="/?workspace="]').allInnerTexts(), ['← Back to your workspace', '← Back to your workspace']);
     assert.deepEqual(await f.page.locator('.brand-word').evaluateAll(words => words.map(word => {
       const style = getComputedStyle(word);
@@ -54,8 +54,9 @@ test('suggested-method: the guide reads custom workspace levels and questions', 
     await f.page.waitForLoadState('networkidle');
     assert.equal(await f.page.locator('#default-tree').isVisible(), true);
     assert.equal(await f.page.locator('#workspace-levels').isVisible(), false);
-    assert.equal(await f.page.locator('#level-intro').innerText(),
-      'Example recipe for verified software engineering: Domain → Capability → REQ → AC → Test, and Tech → REQ → AC → Test. Each workspace schema sets its own levels and the question each level answers.');
+    assert.equal(await f.page.locator('#level-intro').innerText(), 'The software recipe opens level by level under the hood.');
+    // The software recipe is a closed drawer.
+    assert.equal(await f.page.locator('#default-tree').evaluate(drawer => drawer.tagName + ' ' + drawer.open), 'DETAILS false');
     assert.equal(f.requests.length, 0);
     // Without a workspace in the URL, both board links open the board.
     assert.deepEqual(await f.page.locator('a[href="/"]').allInnerTexts(), ['Open workspace', 'Open workspace']);
@@ -71,15 +72,32 @@ test('guide-teaches-reports-ac1: the guide teaches test nodes and records, not l
   const f = await fixture({});
   try {
     assert.equal((await f.page.goto(f.live.root + '/guide')).status(), 200);
-    const text = await f.page.locator('body').innerText();
+    // The three drawers under the hood stay closed, and the text outside them is short.
+    assert.deepEqual(await f.page.locator('details').evaluateAll(all => all.map(d => d.id + ' ' + d.open)),
+      ['default-tree false', 'data-reads false', 'before-implementation false']);
+    const visible = await f.page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const words = [];
+      while (walker.nextNode()) {
+        const at = walker.currentNode.parentElement;
+        if (at.closest('script, style, [hidden]')) continue;
+        if (at.closest('details:not([open])') && !at.closest('summary')) continue;
+        words.push(...walker.currentNode.textContent.split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)));
+      }
+      return words.length;
+    });
+    assert.ok(visible >= 450 && visible <= 700, 'visible words: ' + visible);
+    assert.equal(await f.page.locator('.brand-word').count(), 2);
+    const text = await f.page.locator('body').textContent();
     for (const legacy of [/Expected and observed/i, /runner (records|seals)/i, /check list/i, /manual check/i, /start at n\/a/i])
       assert.doesNotMatch(text, legacy);
-    assert.match(text, /A test node is green when the latest record of its test passes/);
-    assert.match(text, /A failed test makes the criterion red/);
-    assert.match(text, /A criterion without a test node is orange/);
+    assert.match(text, /The latest recorded run of the test passed/);
+    assert.match(text, /One failed test turns its criterion red/);
+    assert.match(text, /No run is recorded since the last change/);
+    assert.match(text, /The criterion has no test node yet/);
     assert.doesNotMatch(text, /full report|JUnit|pre-push/i);
     assert.match(text, /status rule: own, children, links or none/);
-    const dataReads = await f.page.locator('#data-reads').innerText();
+    const dataReads = await f.page.locator('#data-reads').textContent();
     assert.match(dataReads, /POST \/api\/data/);
     assert.match(dataReads, /jpr_\.\.\./);
     assert.match(text, /Role guide/);
