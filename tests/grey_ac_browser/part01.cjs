@@ -29,7 +29,8 @@ test('suggested-method: the guide reads custom workspace levels and questions', 
     await f.page.locator('#workspace-levels #level-entry').waitFor();
     assert.equal(await f.page.locator('h1').innerText(), 'How it works');
     assert.equal(await f.page.title(), 'How it works · joppa');
-    assert.ok((await f.page.locator('h1 + p').innerText()).startsWith('This is a suggested method.'));
+    assert.ok((await f.page.locator('h1 + p').innerText()).startsWith('Joppa is a work graph with no fixed schema:'));
+    assert.deepEqual(await f.page.locator('a[href^="/?workspace="]').allInnerTexts(), ['← Back to your workspace', '← Back to your workspace']);
     assert.deepEqual(await f.page.locator('.brand-word').evaluateAll(words => words.map(word => {
       const style = getComputedStyle(word);
       return {text: word.textContent, font: style.fontFamily, weight: style.fontWeight,
@@ -54,8 +55,10 @@ test('suggested-method: the guide reads custom workspace levels and questions', 
     assert.equal(await f.page.locator('#default-tree').isVisible(), true);
     assert.equal(await f.page.locator('#workspace-levels').isVisible(), false);
     assert.equal(await f.page.locator('#level-intro').innerText(),
-      'Suggested default tree: Domain → Capability → REQ → AC → Test, and Tech → REQ → AC → Test. Each workspace schema sets its own levels and the question each level answers.');
+      'Example recipe for verified software engineering: Domain → Capability → REQ → AC → Test, and Tech → REQ → AC → Test. Each workspace schema sets its own levels and the question each level answers.');
     assert.equal(f.requests.length, 0);
+    // Without a workspace in the URL, both board links open the board.
+    assert.deepEqual(await f.page.locator('a[href="/"]').allInnerTexts(), ['Open workspace', 'Open workspace']);
     const response = await f.page.goto(f.live.root + '/guide?workspace=missing');
     assert.equal(response.status(), 200);
     await f.page.waitForFunction(() => document.getElementById('level-intro').textContent === 'Workspace not found');
