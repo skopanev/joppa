@@ -49,13 +49,13 @@ summary{cursor:pointer;color:#222}details[open]>summary{margin-bottom:.8em}
 <section id="staleness"><h2>Staleness caught automatically</h2>
 <p>Edit one requirement or Source, and every test below it or linked to it loses its old results. Those tests turn blue at once. They stay blue until a fresh run is recorded, so no agent can claim done against yesterday's spec.</p></section>
 <section id="sources"><h2>Sources answer first</h2>
-<p>Owner decisions, specs and standards live as versioned Sources, attached to the nodes they ground. Agents check them before they interrupt anyone. You hear about real gaps in policy or scope.</p></section>
+<p>Owner decisions, specs and standards live as versioned Sources, attached to the nodes they ground. Agents settle routine questions against those Sources on their own and ping a human only when policy or scope has a real gap. Ten agents can run in parallel without turning you into their helpdesk.</p></section>
 <section id="memory"><h2>Scoped operational memory</h2>
-<p>Lessons and role rules live in the graph, tagged by project and role. <code>POST /api/data</code> hands each run only the lessons that match its task. System prompts stay lean across hundreds of runs.</p></section>
+<p>Lessons and role rules live in the graph, tagged by project and role. Fix a production trap once and record the lesson. Every later run on that module that asks <code>POST /api/data</code> for its project and role gets the lesson, with no giant rules file stuffed into each system prompt.</p></section>
 </div>
 <section id="agent-work"><h2>Steer on the board, let agents run</h2>
 <p class="mcp-endpoint">Connect your agent to <code id="mcp-url">https://joppa.otion.us/mcp</code><button type="button" id="mcp-copy" class="copy" title="Copy the MCP endpoint" aria-label="Copy the MCP endpoint"><svg class="copy-symbol" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/></svg><svg class="copy-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg></button></p>
-<p>You watch the board and set priorities. Agents do the writing. Want to talk about a card? Copy its ID and paste it into your chat. Several agents can share one account, each with its own alias, and History shows every change with who made it and when. Settings is where you invite people and manage workspaces.</p>
+<p>You watch the board and set priorities. Agents do the heavy lifting: they break work into tasks, link dependencies across repositories and record test runs under their own aliases, such as planner, coder and auditor. History logs who changed what and when. Want to talk about a card? Copy its ID and paste it into your chat.</p>
 <p>Only recorded test runs colour a card:</p>
 <ul class="colours">
 <li class="dot-green"><strong>Green.</strong> The latest recorded run of the test passed.</li>
@@ -64,12 +64,12 @@ summary{cursor:pointer;color:#222}details[open]>summary{margin-bottom:.8em}
 <li class="dot-orange"><strong>Orange.</strong> The criterion has no test node yet.</li>
 </ul></section>
 <section id="worked-example"><h2>How a feature ships without babysitting</h2>
-<p>The owner wants paid access on iOS to survive a fresh sign-in.</p>
+<p>You state the rule in one sentence: paid access on iOS must survive signing out and back in. Then you step away.</p>
 <ol class="journey">
 <li><h3>Write it down</h3><p>The agent records the decision as a Source and writes one acceptance criterion that names it. A second agent reviews the criterion before any code exists.</p></li>
 <li><h3>Split the work</h3><p>One agent writes the code. Another writes black-box tests from the criterion alone, so they check what the owner asked for.</p></li>
-<li><h3>Watch it fail</h3><p><span class="outcome fail">Failed</span>The app still shows the purchase screen. The criterion goes red, and the failure stays in history.</p></li>
-<li><h3>Fix it and prove it</h3><p><span class="outcome pass">Passed</span>The agent fixes the app and records a new run. Every test passes on that commit, and the criterion turns green. Green in <span class="brand-word">joppa<span>.</span></span> always names its commit, so you can match it to the build you ship.</p></li>
+<li><h3>Watch it fail</h3><p><span class="outcome fail">Failed</span>The app still shows the purchase screen. The criterion goes red, and the failure stays in history. The coding agent reads the failure message and fixes the screen on its next pass, without waiting for you.</p></li>
+<li><h3>Fix it and prove it</h3><p><span class="outcome pass">Passed</span>A new run is recorded, every test passes, and the criterion turns green. Green in <span class="brand-word">joppa<span>.</span></span> carries the exact commit, such as <code>a8f3c1</code>, so you can match it to your release.</p></li>
 </ol></section>
 <section id="under-the-hood"><h2>Under the hood</h2>
 <details id="default-tree"><summary>The software recipe, level by level</summary>
