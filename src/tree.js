@@ -87,7 +87,7 @@ function renderTree(schema){
       const rule=schema.status_rules?.[id];if(rule)card.append(element('small','Status: '+(RULE_TEXT[rule]||rule).toLowerCase(),'schema-status-rule'));
     }
     card.addEventListener('mouseenter',()=>{hovered=id;highlight(id);});card.addEventListener('mouseleave',()=>{hovered=undefined;highlight(document.activeElement?.dataset.kind);});
-    card.addEventListener('focus',()=>highlight(id));card.addEventListener('blur',()=>highlight(hovered));node.card=card;types.append(card);
+    card.addEventListener('focus',()=>highlight(id));card.addEventListener('focusout',()=>highlight(hovered));node.card=card;types.append(card);
   }
   const roundedPath=points=>{
     let d=`M ${points[0][0]} ${points[0][1]}`;

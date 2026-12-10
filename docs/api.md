@@ -230,7 +230,7 @@ of the key. Every other route refuses the key. On `POST /api/write`, send option
 `X-Joppa-Alias: <alias>` (or `"alias"` in the JSON body) and one JSON mode:
 
 - Test results (`1` to `10000` results in one call when `test_results.key_write` is `true`):
-  `{"workspace"?: "finik", "commit": "<lowercase git sha>", "dry_run"?: false, "results": [{"test": "test:<id> | <item_id> | <title> | <match_field>", "status": "pass|fail|skip|todo", ...fields}]}`.
+  `{"workspace"?: "acme", "commit": "<lowercase git sha>", "dry_run"?: false, "results": [{"test": "test:<id> | <item_id> | <title> | <match_field>", "status": "pass|fail|skip|todo", ...fields}]}`.
 - Key-writable field updates (present objects only, `revision > 0`, every sent `data` field has
   `key_write: true` in `types.<kind>.fields`):
   `{"request_id": "<unique>", "command": {"op": "save_object", "kind": "<kind>", "id": "<id>", "revision": 1, "data": {...}, "reason": "..."}}`

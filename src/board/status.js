@@ -10,7 +10,7 @@ export function statusCircle(signal,number){
   circle.addEventListener('pointerenter',()=>showStatusHint(circle));
   circle.addEventListener('pointerleave',hideStatusHint);
   circle.addEventListener('focus',()=>showStatusHint(circle));
-  circle.addEventListener('blur',hideStatusHint);
+  circle.addEventListener('focusout',hideStatusHint);
   return circle;
 }
 export function nodeTitle(text,signal){

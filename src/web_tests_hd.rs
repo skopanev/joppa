@@ -5,7 +5,7 @@
 async fn forget_hd_fixtures(app: &App, emails: &[&str]) -> Result<()> {
     let conn = app.pool.get().await?;
     conn.execute(
-        "DELETE FROM joppa.domain_grants WHERE domain IN ('healthium.one','gmail.com')",
+        "DELETE FROM joppa.domain_grants WHERE domain IN ('acme.one','gmail.com')",
         &[],
     )
     .await?;
@@ -54,12 +54,12 @@ async fn reload(app: &App, cookie: &str, actor: &str) -> Vec<String> {
 async fn domain_grant_needs_hd_lena_reads_w_and_people_without_that_hd_do_not() -> Result<()> {
     let mut app = test_app().await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let casey_email = format!("casey-{id}@healthium.one");
+    let casey_email = format!("casey-{id}@acme.one");
     let emails = [
-        "lena@healthium.one",
-        "ex@healthium.one",
+        "lena@acme.one",
+        "ex@acme.one",
         "pat@gmail.com",
-        "max@healthium.one",
+        "max@acme.one",
     ];
     forget_hd_fixtures(&app, &emails).await?;
     let casey = format!("casey-{id}");
@@ -74,25 +74,25 @@ async fn domain_grant_needs_hd_lena_reads_w_and_people_without_that_hd_do_not() 
         session_for(&pool, &sam).await?,
         session_for(&pool, &olga).await?,
     );
-    plain(add_domain(&app, &sam_cookie, &w, "healthium.one").await).unwrap();
+    plain(add_domain(&app, &sam_cookie, &w, "acme.one").await).unwrap();
     plain(add_domain(&app, &sam_cookie, &w2, "gmail.com").await).unwrap();
     // Lena signs in with the company account.
     let lena_sub = format!("google-lena-{id}");
     let lena = derived(&lena_sub);
-    let (headers, Json(ready)) = sign_in_hd(&app, &lena_sub, "lena@healthium.one", HEALTHIUM)
+    let (headers, Json(ready)) = sign_in_hd(&app, &lena_sub, "lena@acme.one", ACME)
         .await
         .unwrap();
     assert_eq!(ready["actor"], lena.as_str());
     let lena_cookie = session(&headers);
-    assert_eq!(session_hd(&app, &lena_cookie).await.as_deref(), HEALTHIUM);
+    assert_eq!(session_hd(&app, &lena_cookie).await.as_deref(), ACME);
     assert_eq!(reload(&app, &lena_cookie, &lena).await, vec![w.clone()]);
     let (members, _) = members_and_grants(&app, &w, &sam_cookie).await;
     assert_eq!(members, json!({sam.clone():"human", lena.clone():"viewer"}));
     // Without hd, or with another hd, the domain grant admits nobody.
     let people = [
-        ("ex@healthium.one", None),
+        ("ex@acme.one", None),
         ("pat@gmail.com", None),
-        ("max@healthium.one", Some("other-hd.test")),
+        ("max@acme.one", Some("other-hd.test")),
     ];
     for (email, hd) in people {
         let sub = format!("google-{email}-{id}");
@@ -138,7 +138,7 @@ async fn domain_grant_needs_hd_lena_reads_w_and_people_without_that_hd_do_not() 
     // A configured actor without a bound identity gets no domain grant, also with hd.
     let casey_cookie = format!("joppa_session={}{}", id, uuid::Uuid::new_v4().simple());
     let token = casey_cookie.strip_prefix("joppa_session=").unwrap();
-    sessions::create(&pool, token, &casey, HEALTHIUM).await?;
+    sessions::create(&pool, token, &casey, ACME).await?;
     assert_eq!(
         reload(&app, &casey_cookie, &casey).await,
         Vec::<String>::new()
@@ -164,7 +164,7 @@ async fn domain_grant_needs_hd_a_reload_and_an_older_session_do_not_enroll_ex() 
     let app = test_app().await?;
     let pool = &app.pool;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let emails = ["ex@healthium.one"];
+    let emails = ["ex@acme.one"];
     forget_hd_fixtures(&app, &emails).await?;
     let (sam, olga) = (format!("sam-{id}"), format!("olga-{id}"));
     let (home, w) = (format!("home-{id}"), format!("w-{id}"));
@@ -175,10 +175,10 @@ async fn domain_grant_needs_hd_a_reload_and_an_older_session_do_not_enroll_ex() 
         session_for(pool, &olga).await?,
     );
     // Ex signs in with no hd through an email grant on home.
-    plain(add_email(&app, &olga_cookie, &home, "ex@healthium.one").await).unwrap();
+    plain(add_email(&app, &olga_cookie, &home, "ex@acme.one").await).unwrap();
     let ex_sub = format!("google-ex-{id}");
     let ex = derived(&ex_sub);
-    let (headers, _) = sign_in(&app, &ex_sub, "ex@healthium.one").await.unwrap();
+    let (headers, _) = sign_in(&app, &ex_sub, "ex@acme.one").await.unwrap();
     let ex_cookie = session(&headers);
     assert_eq!(session_hd(&app, &ex_cookie).await, None);
     // A session made before this rule has a NULL hd.
@@ -189,8 +189,8 @@ async fn domain_grant_needs_hd_a_reload_and_an_older_session_do_not_enroll_ex() 
     ).await?;
     let older = format!("joppa_session={older}");
     assert_eq!(session_hd(&app, &older).await, None);
-    // S adds healthium.one to W. Ex reloads with each session.
-    plain(add_domain(&app, &sam_cookie, &w, "healthium.one").await).unwrap();
+    // S adds acme.one to W. Ex reloads with each session.
+    plain(add_domain(&app, &sam_cookie, &w, "acme.one").await).unwrap();
     for cookie in [&ex_cookie, &older, &ex_cookie] {
         assert_eq!(reload(&app, cookie, &ex).await, vec![home.clone()]);
         let (members, _) = members_and_grants(&app, &w, &sam_cookie).await;

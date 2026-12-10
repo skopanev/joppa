@@ -16,7 +16,7 @@ struct World {
     alex: String,
     maria: String,
     bot: String,
-    skopanev: String,
+    lead: String,
     /// A signed-in account that is not a member of the workspace.
     eve: String,
     pool: deadpool_postgres::Pool,
@@ -66,12 +66,12 @@ async fn world() -> Result<World> {
     let alex = uuid::Uuid::new_v4().simple().to_string();
     let maria = uuid::Uuid::new_v4().simple().to_string();
     let bot = uuid::Uuid::new_v4().simple().to_string();
-    let skopanev = uuid::Uuid::new_v4().simple().to_string();
+    let lead = uuid::Uuid::new_v4().simple().to_string();
     let eve = uuid::Uuid::new_v4().simple().to_string();
     let tokens = dir.join("tokens.json");
     std::fs::write(
         &tokens,
-        json!({ owner.clone(): "owner", alex.clone(): "alex", maria.clone(): "maria", bot.clone(): "bot", skopanev.clone(): "skopanev", eve.clone(): "eve" }).to_string(),
+        json!({ owner.clone(): "owner", alex.clone(): "alex", maria.clone(): "maria", bot.clone(): "bot", lead.clone(): "lead", eve.clone(): "eve" }).to_string(),
     )?;
     let port = std::net::TcpListener::bind("127.0.0.1:0")?
         .local_addr()?
@@ -105,7 +105,7 @@ async fn world() -> Result<World> {
                 alex,
                 maria,
                 bot,
-                skopanev,
+                lead,
                 eve,
                 pool,
                 http: reqwest::Client::new(),

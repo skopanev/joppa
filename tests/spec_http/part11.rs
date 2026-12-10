@@ -5,25 +5,25 @@
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn removing_a_type_with_three_objects_is_refused_over_http() -> Result<()> {
     // tree-schema-safe-ac1
-    // skopanev owns the workspace; note:first, note:second and note:third exist.
+    // lead owns the workspace; note:first, note:second and note:third exist.
     let mut w = world().await?;
     w.ws = format!("http-spec-{}", uuid::Uuid::new_v4().simple());
-    for (i, op) in [json!({"op":"workspace","title":"Owned by skopanev"})]
+    for (i, op) in [json!({"op":"workspace","title":"Owned by lead"})]
         .into_iter()
         .enumerate()
     {
         let op: Operation = serde_json::from_value(op)?;
-        store::execute(&w.pool, &w.ws, "skopanev", &format!("setup-{i}"), &op).await?;
+        store::execute(&w.pool, &w.ws, "lead", &format!("setup-{i}"), &op).await?;
     }
     let ids = ["first", "second", "third"];
     for id in ids {
-        w.command_as(&w.skopanev, json!({"op":"save_object","kind":"note","id":id,"revision":0,"parent":null,"data":{"title":id,"owner":"skopanev","body":"Scope"},"reason":"Save"})).await?;
+        w.command_as(&w.lead, json!({"op":"save_object","kind":"note","id":id,"revision":0,"parent":null,"data":{"title":id,"owner":"lead","body":"Scope"},"reason":"Save"})).await?;
     }
     let tree = async || -> Result<Value> {
         let reply = w
             .http
             .get(format!("{}/api/workspaces/{}/tree", w.root, w.ws))
-            .bearer_auth(&w.skopanev)
+            .bearer_auth(&w.lead)
             .send()
             .await?;
         let status = reply.status();
@@ -47,14 +47,14 @@ async fn removing_a_type_with_three_objects_is_refused_over_http() -> Result<()>
         refused_without_change(
             &w,
             mcp,
-            &w.skopanev,
+            &w.lead,
             remove.clone(),
             "object type is absent from the tree schema",
         )
         .await?;
     }
     for id in ids {
-        let note = w.get_as(&w.skopanev, &format!("address=note:{id}")).await?;
+        let note = w.get_as(&w.lead, &format!("address=note:{id}")).await?;
         ensure!(note["document"]["present"] == true, "{note}");
     }
     let after = tree().await?;
@@ -70,26 +70,26 @@ async fn removing_a_type_with_three_objects_is_refused_over_http() -> Result<()>
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn a_parent_rule_that_orphans_risk_objects_is_refused_over_http() -> Result<()> {
     // tree-schema-safe-ac2
-    // skopanev owns the workspace; two risks sit under capability:restrict.
+    // lead owns the workspace; two risks sit under capability:restrict.
     let mut w = world().await?;
     w.ws = format!("http-spec-{}", uuid::Uuid::new_v4().simple());
     for (i, op) in [
-        json!({"op":"workspace","title":"Owned by skopanev"}),
-        json!({"op":"save_object","kind":"consumer","id":"customer","revision":0,"parent":null,"data":{"title":"Customer","owner":"skopanev"},"reason":"Setup"}),
-        json!({"op":"save_object","kind":"domain","id":"security","revision":0,"parent":null,"data":{"title":"Security","owner":"skopanev"},"reason":"Setup"}),
-        json!({"op":"save_object","kind":"capability","id":"restrict","revision":0,"parent":"domain:security","data":{"title":"Restrict access","owner":"skopanev"},"reason":"Setup"}),
+        json!({"op":"workspace","title":"Owned by lead"}),
+        json!({"op":"save_object","kind":"consumer","id":"customer","revision":0,"parent":null,"data":{"title":"Customer","owner":"lead"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"domain","id":"security","revision":0,"parent":null,"data":{"title":"Security","owner":"lead"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"capability","id":"restrict","revision":0,"parent":"domain:security","data":{"title":"Restrict access","owner":"lead"},"reason":"Setup"}),
     ]
     .into_iter()
     .enumerate()
     {
         let op: Operation = serde_json::from_value(op)?;
-        store::execute(&w.pool, &w.ws, "skopanev", &format!("setup-{i}"), &op).await?;
+        store::execute(&w.pool, &w.ws, "lead", &format!("setup-{i}"), &op).await?;
     }
     let tree = async || -> Result<Value> {
         let reply = w
             .http
             .get(format!("{}/api/workspaces/{}/tree", w.root, w.ws))
-            .bearer_auth(&w.skopanev)
+            .bearer_auth(&w.lead)
             .send()
             .await?;
         let status = reply.status();
@@ -106,7 +106,7 @@ async fn a_parent_rule_that_orphans_risk_objects_is_refused_over_http() -> Resul
     types["risk"] = json!({"title":"Risk","role":"document","status":"none","root":false,"parents":["capability"],"references":{"consumers":{"target":"consumer","title":"Used by","multiple":true,"required":false}}});
     let (status, reply) = text_rule_request(
         &w,
-        &w.skopanev,
+        &w.lead,
         &uuid::Uuid::new_v4().to_string(),
         json!({"op":"set_tree_schema","revision":n,"types":types,"reason":"Add risk"}),
         "http",
@@ -117,8 +117,8 @@ async fn a_parent_rule_that_orphans_risk_objects_is_refused_over_http() -> Resul
         "{status} {reply}"
     );
     for id in ["leak", "outage"] {
-        let save = json!({"op":"save_object","kind":"risk","id":id,"revision":0,"parent":"capability:restrict","data":{"title":id,"owner":"skopanev","body":"Scope"},"reason":"Define"});
-        let (ok, reply) = send_as(&w, &w.skopanev, &save).await?;
+        let save = json!({"op":"save_object","kind":"risk","id":id,"revision":0,"parent":"capability:restrict","data":{"title":id,"owner":"lead","body":"Scope"},"reason":"Define"});
+        let (ok, reply) = send_as(&w, &w.lead, &save).await?;
         ensure!(ok, "{reply}");
     }
     types["risk"]["parents"] = json!(["domain"]);
@@ -128,7 +128,7 @@ async fn a_parent_rule_that_orphans_risk_objects_is_refused_over_http() -> Resul
         refused_without_change(
             &w,
             mcp,
-            &w.skopanev,
+            &w.lead,
             narrow.clone(),
             "parent type is not permitted by the tree schema",
         )
@@ -141,7 +141,7 @@ async fn a_parent_rule_that_orphans_risk_objects_is_refused_over_http() -> Resul
         "{after}"
     );
     for id in ["leak", "outage"] {
-        let risk = w.get_as(&w.skopanev, &format!("address=risk:{id}")).await?;
+        let risk = w.get_as(&w.lead, &format!("address=risk:{id}")).await?;
         ensure!(
             risk["document"]["present"] == true
                 && risk["document"]["parent"] == "capability:restrict",
@@ -156,25 +156,25 @@ async fn a_parent_rule_that_orphans_risk_objects_is_refused_over_http() -> Resul
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn a_badge_change_keeps_the_object_revision_and_document_over_http() -> Result<()> {
     // tree-schema-safe-ac3
-    // skopanev owns the workspace; note:kept sits at revision 2.
+    // lead owns the workspace; note:kept sits at revision 2.
     let mut w = world().await?;
     w.ws = format!("http-spec-{}", uuid::Uuid::new_v4().simple());
-    for (i, op) in [json!({"op":"workspace","title":"Owned by skopanev"})]
+    for (i, op) in [json!({"op":"workspace","title":"Owned by lead"})]
         .into_iter()
         .enumerate()
     {
         let op: Operation = serde_json::from_value(op)?;
-        store::execute(&w.pool, &w.ws, "skopanev", &format!("setup-{i}"), &op).await?;
+        store::execute(&w.pool, &w.ws, "lead", &format!("setup-{i}"), &op).await?;
     }
     for (revision, body) in [(0, "First"), (1, "Second")] {
-        w.command_as(&w.skopanev, json!({"op":"save_object","kind":"note","id":"kept","revision":revision,"parent":null,"data":{"title":"Kept","owner":"skopanev","body":body},"reason":"Save"})).await?;
+        w.command_as(&w.lead, json!({"op":"save_object","kind":"note","id":"kept","revision":revision,"parent":null,"data":{"title":"Kept","owner":"lead","body":body},"reason":"Save"})).await?;
     }
     let hash = |read: &Value| -> Result<String> {
         let document = serde_json::to_string(&document(read))?;
         Ok(joppa::digest_hex::sha256_hex(document.as_bytes()))
     };
-    let http = w.get_as(&w.skopanev, "address=note:kept").await?;
-    let mcp = object_as(&w, &w.skopanev, "note:kept", None).await?;
+    let http = w.get_as(&w.lead, "address=note:kept").await?;
+    let mcp = object_as(&w, &w.lead, "note:kept", None).await?;
     let r = http["current_revision"].clone();
     ensure!(r == 2 && current_revision(&mcp) == r, "{http} {mcp}");
     let (http_hash, mcp_hash) = (hash(&http)?, hash(&mcp)?);
@@ -183,7 +183,7 @@ async fn a_badge_change_keeps_the_object_revision_and_document_over_http() -> Re
         let reply = w
             .http
             .get(format!("{}/api/workspaces/{}/tree", w.root, w.ws))
-            .bearer_auth(&w.skopanev)
+            .bearer_auth(&w.lead)
             .send()
             .await?;
         let status = reply.status();
@@ -199,7 +199,7 @@ async fn a_badge_change_keeps_the_object_revision_and_document_over_http() -> Re
     types["note"]["badge"] = json!("INPUT");
     let (status, reply) = text_rule_request(
         &w,
-        &w.skopanev,
+        &w.lead,
         &uuid::Uuid::new_v4().to_string(),
         json!({"op":"set_tree_schema","revision":n,"types":types,"reason":"Rename the note badge"}),
         "http",
@@ -214,12 +214,12 @@ async fn a_badge_change_keeps_the_object_revision_and_document_over_http() -> Re
         after["current_revision"] == n + 1 && after["schema"]["types"]["note"]["badge"] == "INPUT",
         "{after}"
     );
-    let http = w.get_as(&w.skopanev, "address=note:kept").await?;
+    let http = w.get_as(&w.lead, "address=note:kept").await?;
     ensure!(
         http["current_revision"] == r && hash(&http)? == http_hash,
         "{http}"
     );
-    let mcp = object_as(&w, &w.skopanev, "note:kept", None).await?;
+    let mcp = object_as(&w, &w.lead, "note:kept", None).await?;
     ensure!(
         current_revision(&mcp) == r && hash(&mcp)? == mcp_hash,
         "{mcp}"

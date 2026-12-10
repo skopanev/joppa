@@ -178,8 +178,8 @@ fn derived(sub: &str) -> String {
 
 const MEMBER_OF: &str =
     "SELECT count(*) FROM joppa.state_entries WHERE workspace=$1 AND section='members' AND key=$2";
-/// The Google hd of a company account in healthium.one.
-const HEALTHIUM: Option<&str> = Some("healthium.one");
+/// The Google hd of a company account in acme.one.
+const ACME: Option<&str> = Some("acme.one");
 const SESSIONS_OF: &str = "SELECT count(*) FROM joppa.browser_sessions WHERE actor=$1";
 
 include!("web_tests_domain.rs");

@@ -1,4 +1,4 @@
-//! Regression suite for Finik test uploader latency and projection parity (ac:uploader-sub5s).
+//! Regression suite for bulk test uploader latency and projection parity (ac:uploader-sub5s).
 #[path = "common/dims_tree.rs"]
 mod dims_tree;
 #[path = "common/fake_spaces.rs"]

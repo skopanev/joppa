@@ -38,7 +38,7 @@ async fn an_archived_capability_leaves_the_list_and_its_archived_tasks_stay_arch
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn a_requirement_with_no_live_criteria_archives_over_http() -> Result<()> {
-    // removal-is-archiving-ac2: skopanev (the owner token) archives a requirement whose
+    // removal-is-archiving-ac2: lead (the owner token) archives a requirement whose
     // criteria are all archived, and a requirement with no criteria.
     let w = world().await?;
     let before = w.get("address=ac:key-rights").await?;
@@ -97,23 +97,23 @@ async fn read_tree(w: &World, token: &str) -> Result<Value> {
 }
 
 // removal-is-archiving-ac3
-// skopanev creates and owns the workspace; alex is a human member of it.
+// lead creates and owns the workspace; alex is a human member of it.
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn a_member_who_is_not_the_owner_archives_a_capability_over_http() -> Result<()> {
     let mut w = world().await?;
     w.ws = format!("http-spec-{}", uuid::Uuid::new_v4().simple());
     for (i, op) in [
-        json!({"op":"workspace","title":"Owned by skopanev"}),
+        json!({"op":"workspace","title":"Owned by lead"}),
         json!({"op":"member","id":"alex","role":"human"}),
-        json!({"op":"save_object","kind":"domain","id":"security","revision":0,"parent":null,"data":{"title":"Security","owner":"skopanev"},"reason":"Setup"}),
-        json!({"op":"save_object","kind":"capability","id":"restrict","revision":0,"parent":"domain:security","data":{"title":"Restrict access","owner":"skopanev"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"domain","id":"security","revision":0,"parent":null,"data":{"title":"Security","owner":"lead"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"capability","id":"restrict","revision":0,"parent":"domain:security","data":{"title":"Restrict access","owner":"lead"},"reason":"Setup"}),
     ]
     .into_iter()
     .enumerate()
     {
         let op: Operation = serde_json::from_value(op)?;
-        store::execute(&w.pool, &w.ws, "skopanev", &format!("setup-{i}"), &op).await?;
+        store::execute(&w.pool, &w.ws, "lead", &format!("setup-{i}"), &op).await?;
     }
     let cap = w.get_as(&w.alex, "address=capability:restrict").await?;
     let archive = json!({"op":"archive_object","target":"capability:restrict","revision":cap["current_revision"],"reason":"Cut"});
@@ -131,29 +131,29 @@ async fn a_member_who_is_not_the_owner_archives_a_capability_over_http() -> Resu
         !addresses.contains(&"capability:restrict".to_string()),
         "{addresses:?}"
     );
-    let entry = journal_entry(&w, "skopanev", &reply).await?;
+    let entry = journal_entry(&w, "lead", &reply).await?;
     ensure!(entry["actor"] == "alex", "{entry}");
     Ok(())
 }
 
 // tree-owner-sets-types-ac2
-// skopanev creates and owns the workspace; alex is a human member of it.
+// lead creates and owns the workspace; alex is a human member of it.
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn a_member_who_is_not_the_owner_changes_the_tree_over_http() -> Result<()> {
     let mut w = world().await?;
     w.ws = format!("http-spec-{}", uuid::Uuid::new_v4().simple());
     for (i, op) in [
-        json!({"op":"workspace","title":"Owned by skopanev"}),
+        json!({"op":"workspace","title":"Owned by lead"}),
         json!({"op":"member","id":"alex","role":"human"}),
     ]
     .into_iter()
     .enumerate()
     {
         let op: Operation = serde_json::from_value(op)?;
-        store::execute(&w.pool, &w.ws, "skopanev", &format!("setup-{i}"), &op).await?;
+        store::execute(&w.pool, &w.ws, "lead", &format!("setup-{i}"), &op).await?;
     }
-    let before = read_tree(&w, &w.skopanev).await?;
+    let before = read_tree(&w, &w.lead).await?;
     let n = before["current_revision"].as_u64();
     ensure!(n.is_some(), "{before}");
     let n = n.unwrap();
@@ -167,46 +167,46 @@ async fn a_member_who_is_not_the_owner_changes_the_tree_over_http() -> Result<()
     let (status, reply) =
         text_rule_request(&w, &w.alex, &uuid::Uuid::new_v4().to_string(), save, "http").await?;
     ensure!(status == 200, "{status} {reply}");
-    let after = read_tree(&w, &w.skopanev).await?;
+    let after = read_tree(&w, &w.lead).await?;
     ensure!(
         after["current_revision"] == n + 1 && after["schema"]["types"].get("risk").is_some(),
         "{after}"
     );
-    let entry = journal_entry(&w, "skopanev", &reply).await?;
+    let entry = journal_entry(&w, "lead", &reply).await?;
     ensure!(entry["actor"] == "alex", "{entry}");
     Ok(())
 }
 
 // removal-is-archiving-ac5
-// skopanev owns the workspace and archives a capability with one live requirement.
+// lead owns the workspace and archives a capability with one live requirement.
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn the_owner_cannot_archive_a_capability_with_a_live_requirement_over_http() -> Result<()> {
     let mut w = world().await?;
     w.ws = format!("http-spec-{}", uuid::Uuid::new_v4().simple());
     for (i, op) in [
-        json!({"op":"workspace","title":"Owned by skopanev"}),
-        json!({"op":"save_object","kind":"consumer","id":"customer","revision":0,"parent":null,"data":{"title":"Customer","owner":"skopanev"},"reason":"Setup"}),
-        json!({"op":"save_object","kind":"domain","id":"security","revision":0,"parent":null,"data":{"title":"Security","owner":"skopanev"},"reason":"Setup"}),
-        json!({"op":"save_object","kind":"capability","id":"restrict","revision":0,"parent":"domain:security","data":{"title":"Restrict access","owner":"skopanev"},"reason":"Setup"}),
-        json!({"op":"save_object","kind":"requirement","id":"key","revision":0,"parent":"capability:restrict","data":{"title":"Key rights","body":"Scope","owner":"skopanev","consumers":["customer"]},"reason":"Define"}),
+        json!({"op":"workspace","title":"Owned by lead"}),
+        json!({"op":"save_object","kind":"consumer","id":"customer","revision":0,"parent":null,"data":{"title":"Customer","owner":"lead"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"domain","id":"security","revision":0,"parent":null,"data":{"title":"Security","owner":"lead"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"capability","id":"restrict","revision":0,"parent":"domain:security","data":{"title":"Restrict access","owner":"lead"},"reason":"Setup"}),
+        json!({"op":"save_object","kind":"requirement","id":"key","revision":0,"parent":"capability:restrict","data":{"title":"Key rights","body":"Scope","owner":"lead","consumers":["customer"]},"reason":"Define"}),
     ]
     .into_iter()
     .enumerate()
     {
         let op: Operation = serde_json::from_value(op)?;
-        store::execute(&w.pool, &w.ws, "skopanev", &format!("setup-{i}"), &op).await?;
+        store::execute(&w.pool, &w.ws, "lead", &format!("setup-{i}"), &op).await?;
     }
-    let requirement = w.get_as(&w.skopanev, "address=requirement:key").await?;
+    let requirement = w.get_as(&w.lead, "address=requirement:key").await?;
     ensure!(requirement["document"]["present"] == true, "{requirement}");
-    let cap = w.get_as(&w.skopanev, "address=capability:restrict").await?;
+    let cap = w.get_as(&w.lead, "address=capability:restrict").await?;
     let archive = json!({"op":"archive_object","target":"capability:restrict","revision":cap["current_revision"],"reason":"Cut"});
-    let (ok, reply) = send_as(&w, &w.skopanev, &archive).await?;
+    let (ok, reply) = send_as(&w, &w.lead, &archive).await?;
     ensure!(
         !ok && reply["error"] == "cannot archive an object with active children",
         "{reply}"
     );
-    let read = w.get_as(&w.skopanev, "address=capability:restrict").await?;
+    let read = w.get_as(&w.lead, "address=capability:restrict").await?;
     ensure!(read["document"]["present"] == true, "{read}");
     Ok(())
 }

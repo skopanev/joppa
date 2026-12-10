@@ -130,7 +130,7 @@ impl World {
         let (root, ws) = self.root_ws();
         record_http::recorded(&self.http, root, ws, &self.token, commit, results).await
     }
-    /// skopanev's role in these tests: change the criterion text, which makes a new revision.
+    /// lead's role in these tests: change the criterion text, which makes a new revision.
     async fn revise_text(&self, _expected: u32, text: &str) -> Result<()> {
         let current: Value = self
             .http

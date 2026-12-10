@@ -109,7 +109,8 @@ test('compact-open-object-ac5: rows are separated without dashed lines', async (
         }
         assert.ok(focused > 0, 'Tab reaches the board, ' + where);
         assert.deepEqual(await f.page.evaluate(() => ac5.missing()), [], 'Tab visits every focusable board element, ' + where);
-        await f.page.evaluate(() => document.activeElement?.blur());
+        // A focused node that leaves the page takes the focus with it.
+        await f.page.evaluate(() => {const s = document.createElement('span'); s.tabIndex = -1; document.body.append(s); s.focus(); s.remove();});
       }
     }
     t.diagnostic(failures.length + ' dashed or invalid styles in ' + scans + ' element and pseudo-element states over ' + steps + ' focus steps');
@@ -182,7 +183,7 @@ test('no-dashed-focus-ac2: keyboard focus draws no outline frame on the board an
       await f.page.evaluate(install);
       for (const [scheme, theme] of Object.entries(themes)) {
         const where = page + ', ' + scheme;
-        await f.page.evaluate(scheme => { document.documentElement.dataset.theme = scheme; document.activeElement?.blur(); ac2.visited = []; }, scheme);
+        await f.page.evaluate(scheme => { document.documentElement.dataset.theme = scheme; const s = document.createElement('span'); s.tabIndex = -1; document.body.append(s); s.focus(); s.remove(); ac2.visited = []; }, scheme);
         await f.page.mouse.move(0, 0);
         assert.equal(await f.page.evaluate(() => getComputedStyle(document.body).backgroundColor), theme.background, 'the ' + where + ' theme is active');
         assert.equal(await f.page.evaluate(() => ac2.link()), theme.link, 'the --link colour of the ' + where + ' theme');

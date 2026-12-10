@@ -3,7 +3,7 @@
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
 async fn the_owner_saves_a_test_list_by_address() -> Result<()> {
-    // checks-listed-first-ac1: skopanev (the owner token) saves one address.
+    // checks-listed-first-ac1: lead (the owner token) saves one address.
     let w = world().await?;
     // A fresh criterion, so it starts with no saved test list.
     let command = json!({"op":"save_object","kind":"ac","id":"key-audit","revision":0,"parent":"requirement:key","data":criterion("Every key change is in the audit log"),"reason":"One more criterion"});

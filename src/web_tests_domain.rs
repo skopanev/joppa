@@ -7,15 +7,15 @@ async fn owner_adds_a_domain_and_its_google_people_read_w_as_members() -> Result
     let app = test_app().await?;
     let pool = &app.pool;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    // This test owns healthium.one in the shared test database.
+    // This test owns acme.one in the shared test database.
     let conn = pool.get().await?;
     conn.execute(
-        "DELETE FROM joppa.domain_grants WHERE domain='healthium.one'",
+        "DELETE FROM joppa.domain_grants WHERE domain='acme.one'",
         &[],
     )
     .await?;
     conn.execute(
-        "DELETE FROM joppa.email_grants WHERE email IN ('maria@healthium.one','lena@healthium.one')",
+        "DELETE FROM joppa.email_grants WHERE email IN ('maria@acme.one','lena@acme.one')",
         &[],
     )
     .await?;
@@ -34,24 +34,24 @@ async fn owner_adds_a_domain_and_its_google_people_read_w_as_members() -> Result
         session_for(pool, &olga).await?,
     );
     // Maria is signed in through an email grant on another workspace.
-    plain(add_email(&app, &olga_cookie, &home, "maria@healthium.one").await).unwrap();
+    plain(add_email(&app, &olga_cookie, &home, "maria@acme.one").await).unwrap();
     let maria_sub = format!("google-maria-{id}");
     let maria = derived(&maria_sub);
-    let (headers, _) = sign_in_hd(&app, &maria_sub, "maria@healthium.one", HEALTHIUM)
+    let (headers, _) = sign_in_hd(&app, &maria_sub, "maria@acme.one", ACME)
         .await
         .unwrap();
     let maria_cookie = session(&headers);
     assert_eq!(scalar(&app, MEMBER_OF, &[&w, &maria]).await, 0);
     // S adds the domain twice in another case; one lowercase grant remains.
     for _ in 0..2 {
-        let reply = plain(add_domain(&app, &sam_cookie, &w, "HEALTHIUM.one").await);
-        assert_eq!(reply, Ok(json!({"workspace":w,"domain":"healthium.one"})));
+        let reply = plain(add_domain(&app, &sam_cookie, &w, "ACME.one").await);
+        assert_eq!(reply, Ok(json!({"workspace":w,"domain":"acme.one"})));
         let state = members_and_grants(&app, &w, &sam_cookie).await;
         assert_eq!(
             state,
             (
                 json!({sam.clone():"human"}),
-                vec!["domain healthium.one".into()]
+                vec!["domain acme.one".into()]
             )
         );
     }
@@ -60,7 +60,7 @@ async fn owner_adds_a_domain_and_its_google_people_read_w_as_members() -> Result
         .unwrap();
     let mut expected = vec![
         json!({"id":control,"title":control,"domains":[]}),
-        json!({"id":w,"title":w,"domains":["healthium.one"]}),
+        json!({"id":w,"title":w,"domains":["acme.one"]}),
     ];
     expected.sort_by_key(|item| item["id"].as_str().unwrap().to_owned());
     assert_eq!(domains, json!({"items": expected}));
@@ -78,7 +78,7 @@ async fn owner_adds_a_domain_and_its_google_people_read_w_as_members() -> Result
     // Lena signs in with Google for the first time.
     let lena_sub = format!("google-lena-{id}");
     let lena = derived(&lena_sub);
-    let (headers, Json(ready)) = sign_in_hd(&app, &lena_sub, "lena@healthium.one", HEALTHIUM)
+    let (headers, Json(ready)) = sign_in_hd(&app, &lena_sub, "lena@acme.one", ACME)
         .await
         .unwrap();
     assert_eq!(ready["actor"], lena.as_str());
@@ -156,18 +156,18 @@ async fn a_member_who_did_not_create_w_adds_a_domain_and_an_invalid_domain_leave
         assert_eq!(members_and_grants(&app, &w, cookie).await, added);
     }
     let before = added;
-    let reply = plain(add_domain(&app, &alex_cookie, &w, "healthium").await);
+    let reply = plain(add_domain(&app, &alex_cookie, &w, "acme").await);
     let refused = json!({"error":"a valid email domain is required"});
     assert_eq!(reply, Err((StatusCode::UNPROCESSABLE_ENTITY, refused)));
     assert_eq!(members_and_grants(&app, &w, &sam_cookie).await, before);
     let invalid = [
-        "healthium",
+        "acme",
         "",
         "  ",
-        "@healthium.one",
-        "maria@healthium.one",
+        "@acme.one",
+        "maria@acme.one",
         "health ium.one",
-        " healthium.one",
+        " acme.one",
     ];
     for input in invalid {
         let reply = plain(add_domain(&app, &sam_cookie, &w, input).await);

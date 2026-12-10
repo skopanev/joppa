@@ -135,7 +135,7 @@ test('owner-adds-members-ac8: alex@example.com reloads the board and reads W wit
   } finally { await person.close(); await f.close(); }
 });
 
-test('owner-adds-members-ac7: alex adds healthium.one to W in Settings', async () => {
+test('owner-adds-members-ac7: alex adds acme.one to W in Settings', async () => {
   const f = await fixture({'domain:d': {title: 'Existing domain'}});
   try {
     const request = f.page.context().request;
@@ -152,24 +152,24 @@ test('owner-adds-members-ac7: alex adds healthium.one to W in Settings', async (
     await workspace.locator('option[value="' + id + '"]').waitFor({state: 'attached'});
     await workspace.selectOption(id);
     // A failed save shows the server error.
-    await domain.fill('healthium');
+    await domain.fill('acme');
     await add.click();
     await f.page.getByRole('alert').filter({hasText: 'a valid email domain is required'}).waitFor();
     assert.equal(await add.isDisabled(), false);
-    await domain.fill('healthium.one');
+    await domain.fill('acme.one');
     const granted = f.page.waitForResponse(response => response.url().endsWith('/api/domain-grants') && response.request().method() === 'POST');
     await add.click();
     assert.equal((await granted).status(), 200);
     const domains = f.page.locator('#workspace-people li[data-kind="domain"] > span:first-child');
-    await domains.filter({hasText: 'healthium.one'}).waitFor();
-    assert.deepEqual(await domains.allInnerTexts(), ['Everyone at healthium.one']);
+    await domains.filter({hasText: 'acme.one'}).waitFor();
+    assert.deepEqual(await domains.allInnerTexts(), ['Everyone at acme.one']);
     assert.equal(await workspace.inputValue(), id);
     // The control workspace has no domain.
     await workspace.selectOption(control);
     assert.equal(await domains.count(), 0);
     const listed = (await (await request.get(f.live.root + '/api/domain-grants')).json()).items
       .filter(item => item.id === id || item.id === control);
-    assert.deepEqual(listed, [{id: control, title: 'Domain control', domains: []}, {id, title: 'Domain space', domains: ['healthium.one']}]);
+    assert.deepEqual(listed, [{id: control, title: 'Domain control', domains: []}, {id, title: 'Domain space', domains: ['acme.one']}]);
   } finally { await f.close(); }
 });
 

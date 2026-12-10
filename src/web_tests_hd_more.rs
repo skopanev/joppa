@@ -7,7 +7,7 @@ async fn domain_grant_needs_hd_of_the_session_that_loads_the_page() -> Result<()
     let app = test_app().await?;
     let pool = &app.pool;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let emails = ["kim@healthium.one", "kai@healthium.one"];
+    let emails = ["kim@acme.one", "kai@acme.one"];
     forget_hd_fixtures(&app, &emails).await?;
     let olga = format!("olga-{id}");
     let home = format!("home-{id}");
@@ -26,9 +26,9 @@ async fn domain_grant_needs_hd_of_the_session_that_loads_the_page() -> Result<()
         let actor = derived(&sub);
         let mut cookies = vec![];
         for hd in if hd_first {
-            [HEALTHIUM, None]
+            [ACME, None]
         } else {
-            [None, HEALTHIUM]
+            [None, ACME]
         } {
             let (headers, _) = sign_in_hd(&app, &sub, email, hd).await.unwrap();
             cookies.push(session(&headers));
@@ -39,12 +39,12 @@ async fn domain_grant_needs_hd_of_the_session_that_loads_the_page() -> Result<()
         let (with_hd, without_hd) = (&cookies[0], &cookies[1]);
         assert_eq!(
             session_hd(&app, with_hd).await.as_deref(),
-            HEALTHIUM,
+            ACME,
             "{email}"
         );
         assert_eq!(session_hd(&app, without_hd).await, None, "{email}");
         assert_eq!(scalar(&app, SESSIONS_OF, &[&actor]).await, 2, "{email}");
-        plain(add_domain(&app, &sam_cookie, &w, "healthium.one").await).unwrap();
+        plain(add_domain(&app, &sam_cookie, &w, "acme.one").await).unwrap();
         // The page load with no hd does not enroll the person.
         assert_eq!(
             reload(&app, without_hd, &actor).await,
@@ -75,7 +75,7 @@ async fn domain_grant_needs_hd_but_an_email_grant_does_not_and_hd_case_does_not_
     let app = test_app().await?;
     let pool = &app.pool;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let emails = ["ex@healthium.one", "lena@healthium.one"];
+    let emails = ["ex@acme.one", "lena@acme.one"];
     forget_hd_fixtures(&app, &emails).await?;
     let sam = format!("sam-{id}");
     let (w, w2) = (format!("w-{id}"), format!("w2-{id}"));
@@ -83,10 +83,10 @@ async fn domain_grant_needs_hd_but_an_email_grant_does_not_and_hd_case_does_not_
     create(pool, &w2, &sam).await?;
     let sam_cookie = session_for(pool, &sam).await?;
     // S grants the single email. Ex signs in with no hd and reads W.
-    plain(add_email(&app, &sam_cookie, &w, "ex@healthium.one").await).unwrap();
+    plain(add_email(&app, &sam_cookie, &w, "ex@acme.one").await).unwrap();
     let ex_sub = format!("google-ex-{id}");
     let ex = derived(&ex_sub);
-    let (headers, _) = sign_in(&app, &ex_sub, "ex@healthium.one").await.unwrap();
+    let (headers, _) = sign_in(&app, &ex_sub, "ex@acme.one").await.unwrap();
     let ex_cookie = session(&headers);
     assert_eq!(session_hd(&app, &ex_cookie).await, None);
     assert_eq!(reload(&app, &ex_cookie, &ex).await, vec![w.clone()]);
@@ -100,17 +100,17 @@ async fn domain_grant_needs_hd_but_an_email_grant_does_not_and_hd_case_does_not_
         index["index"]["members"],
         json!({sam.clone():"human", ex.clone():"viewer"})
     );
-    // A mixed-case hd matches the healthium.one domain grant.
-    plain(add_domain(&app, &sam_cookie, &w2, "healthium.one").await).unwrap();
+    // A mixed-case hd matches the acme.one domain grant.
+    plain(add_domain(&app, &sam_cookie, &w2, "acme.one").await).unwrap();
     let lena_sub = format!("google-lena-{id}");
     let lena = derived(&lena_sub);
     let (headers, Json(ready)) =
-        sign_in_hd(&app, &lena_sub, "lena@healthium.one", Some("HealthIum.One"))
+        sign_in_hd(&app, &lena_sub, "lena@acme.one", Some("AcMe.One"))
             .await
             .unwrap();
     assert_eq!(ready["actor"], lena.as_str());
     let lena_cookie = session(&headers);
-    assert_eq!(session_hd(&app, &lena_cookie).await.as_deref(), HEALTHIUM);
+    assert_eq!(session_hd(&app, &lena_cookie).await.as_deref(), ACME);
     assert_eq!(reload(&app, &lena_cookie, &lena).await, vec![w2.clone()]);
     let (members, _) = members_and_grants(&app, &w2, &sam_cookie).await;
     assert_eq!(members, json!({sam.clone():"human", lena.clone():"viewer"}));

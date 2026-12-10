@@ -114,7 +114,7 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
     let w = world().await?;
     let bot = w.bot.as_str();
     let error = "actor comes from the identity, not the request";
-    let command = json!({"op":"save_object","kind":"note","id":"identity-guard","revision":0,"parent":null,"data":{"title":"Identity guard","owner":"owner","body":"Business context","actor":"business actor","source":{"actor":"skopanev"}},"reason":"Keep the authenticated author"});
+    let command = json!({"op":"save_object","kind":"note","id":"identity-guard","revision":0,"parent":null,"data":{"title":"Identity guard","owner":"owner","body":"Business context","actor":"business actor","source":{"actor":"lead"}},"reason":"Keep the authenticated author"});
     let request_id = uuid::Uuid::new_v4().to_string();
     let conn = w.pool.get().await?;
     let before: i64 = conn
@@ -124,7 +124,7 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
         )
         .await?
         .get(0);
-    for claimed in [json!("skopanev"), Value::Null] {
+    for claimed in [json!("lead"), Value::Null] {
         for in_command in [false, true] {
             let mut input = json!({"request_id":request_id,"command":command});
             if in_command {
@@ -150,11 +150,11 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
         }
     }
     let mut nested = command.clone();
-    nested["actor"] = json!("skopanev");
+    nested["actor"] = json!("lead");
     let cases = [
         (
             "joppa_command",
-            json!({"workspace":w.ws,"request_id":request_id,"actor":"skopanev","command":command}),
+            json!({"workspace":w.ws,"request_id":request_id,"actor":"lead","command":command}),
         ),
         (
             "joppa_command",
@@ -162,7 +162,7 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
         ),
         (
             "joppa_batch",
-            json!({"workspace":w.ws,"request_id":request_id,"actor":"skopanev","operations":[{"command":command}]}),
+            json!({"workspace":w.ws,"request_id":request_id,"actor":"lead","operations":[{"command":command}]}),
         ),
         (
             "joppa_batch",
@@ -170,7 +170,7 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
         ),
         (
             "joppa_batch",
-            json!({"workspace":w.ws,"request_id":request_id,"operations":[{"actor":"skopanev","command":command}]}),
+            json!({"workspace":w.ws,"request_id":request_id,"operations":[{"actor":"lead","command":command}]}),
         ),
     ];
     for (name, arguments) in cases {
@@ -200,7 +200,7 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
     ensure!(before == after, "A refused write appended an event");
     let impersonated: i64 = conn
         .query_one(
-            "SELECT COUNT(*) FROM joppa.events WHERE workspace=$1 AND actor='skopanev'",
+            "SELECT COUNT(*) FROM joppa.events WHERE workspace=$1 AND actor='lead'",
             &[&w.ws],
         )
         .await?
@@ -226,7 +226,7 @@ async fn an_agent_cannot_supply_the_actor_of_a_write() -> Result<()> {
     ensure!(read["document"]["actor"] == "bot", "{read}");
     ensure!(
         read["document"]["data"]["actor"] == "business actor"
-            && read["document"]["data"]["source"]["actor"] == "skopanev",
+            && read["document"]["data"]["source"]["actor"] == "lead",
         "{read}"
     );
     Ok(())
