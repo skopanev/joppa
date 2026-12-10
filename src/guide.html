@@ -19,8 +19,8 @@
 <p>Joppa is a work graph with no fixed schema: each workspace defines its own object types, parent rules, typed fields, flow relations and status rollups, and the status rule of each type (own, children, links or none) computes every colour the same way each time. People read the graph on the web board, and AI agents make every write over MCP, with a revision for each change and each test result bound to the node that it proves.</p>
 <ul class="gates" aria-label="What Joppa does">
 <li><strong>Any schema.</strong> Each workspace defines its own graph of types, parent rules, relations, flows and status rollups. Domain → Capability → REQ → AC → Test is one example recipe.</li>
-<li><strong>Scoped role memory.</strong> Guides, rules and verified lessons live in the tree. At session start, the harness loads the role contracts (guide, process, rule) once through <code>POST /api/data</code>. During the session, prompt and tool hooks search the lessons of the role with the active prompt and the recent tool calls, and add only the matching lessons to the conversation. Each lesson revision arrives at most once in a session, and the system prompt does not grow.</li>
-<li><strong>Sources answer questions first.</strong> Agents read the versioned Sources before they ask anyone. They take a question to a human decision-maker only when policy or scope has a real gap.</li>
+<li><strong>Scoped role memory.</strong> Joppa keeps role guides, processes, rules and verified lessons in the same tree, filtered by typed fields such as <code>project</code> and <code>role</code>. The read-only <code>POST /api/data</code> route walks a filtered subtree and ranks lessons with hybrid full-text and vector search. Any agent harness or runtime hook can load the role contracts, for example once at session start, and fetch only the lessons that match the current work. No separate vector database is necessary, and the system prompt does not have to grow.</li>
+<li><strong>Sources answer questions first.</strong> Joppa keeps versioned Sources and links them to the nodes that depend on them. An agent workflow can check the Sources first and interrupt a human decision-maker only when policy or scope has a real gap.</li>
 <li><strong>Reviews and proofs pinned to revisions.</strong> A change to a node or to its Sources makes its review and its test results stale. Green means passing tests recorded on a named commit, never an agent report about itself.</li>
 </ul>
 <div class="milestones" aria-label="Three separate milestones">
@@ -28,7 +28,7 @@
 <article class="milestone"><strong>Work done</strong><p>A Task records what was changed.</p></article>
 <article class="milestone"><strong>Tests passed</strong><p>Every test of a criterion passes in its latest record.</p></article>
 </div>
-<nav class="guide-nav" aria-label="Guide sections"><a href="#workspaces">Workspaces</a><a href="#tree-levels">The tree</a><a href="#sources">Inbox and sources</a><a href="#agent-work">Working with agents</a><a href="#data-reads">Agent memory and data</a><a href="#before-implementation">Before implementation</a><a href="#evidence">Evidence</a><a href="#worked-example">A complete example</a><a href="#revisions">Revisions &amp; setbacks</a></nav>
+<nav class="guide-nav" aria-label="Guide sections"><a href="#workspaces">Workspaces</a><a href="#tree-levels">The tree</a><a href="#sources">Inbox and sources</a><a href="#agent-work">Working with agents</a><a href="#data-reads">Agent memory and data</a><a href="#before-implementation">Example workflow</a><a href="#evidence">Evidence</a><a href="#worked-example">A complete example</a><a href="#revisions">Revisions &amp; setbacks</a></nav>
 <section id="workspaces"><h2>One workspace per product</h2>
 <p>A product that spans several repositories keeps one shared tree. Link work to the affected repositories.</p>
 <p>Switching workspace changes the entire tree, requirements and discussions.</p>
@@ -99,8 +99,8 @@
 <p>A workspace can keep agent guidance, processes, rules and verified lessons in the same tree as product requirements. Agents need no separate memory database or binary.</p>
 <p>In Settings, a human member creates one read key (<code>jpr_...</code>) for the workspace. The server stores only its SHA-256 digest. The key works only on <code>POST /api/data</code> with <code>Authorization: Bearer jpr_...</code>. It writes zero journal events, and <code>/mcp</code> and every other route refuse it.</p>
 <ol class="gates">
-<li><strong>Load role contracts once at session start.</strong> The harness calls <code>POST /api/data</code> with <code>root</code>, <code>kind: ["guide", "process", "rule"]</code> and a <code>filter</code> such as <code>{"project": "ios", "role": "coder"}</code>. Nodes with an empty value or <code>"*"</code> apply to all runs. A branch that fails the filter is skipped with its children.</li>
-<li><strong>Add matching lessons during the session.</strong> Prompt and tool hooks send the active prompt and recent tool calls as <code>query</code>, with <code>kind: "lesson"</code> and the role filter, to rank matching lessons inside that filtered subtree. Hybrid search combines full-text and vector ranking. Archived nodes and other branches never appear in the reply.</li>
+<li><strong>Load role contracts.</strong> An agent harness calls <code>POST /api/data</code> with <code>root</code>, <code>kind: ["guide", "process", "rule"]</code> and a <code>filter</code> such as <code>{"project": "ios", "role": "coder"}</code>. A harness can do this once at session start. Nodes with an empty value or <code>"*"</code> apply to all runs. A branch that fails the filter is skipped with its children.</li>
+<li><strong>Fetch matching lessons.</strong> A harness or a runtime hook sends the text of the current work as <code>query</code>, with <code>kind: "lesson"</code> and the role filter, to rank matching lessons inside that filtered subtree. Hybrid search combines full-text and vector ranking. Archived nodes and other branches never appear in the reply.</li>
 <li><strong>Write new lessons through MCP.</strong> The read key never changes data. Record new lessons, rules and process changes through <code>/mcp</code> with <code>save_object</code>. The journal keeps the author, alias and revision of every change.</li>
 </ol>
 <div class="table-wrap"><table><caption>Read agent context and lessons with POST /api/data</caption><thead><tr><th scope="col">Field</th><th scope="col">Purpose</th></tr></thead><tbody>
@@ -114,7 +114,8 @@
 <p>Ask an agent to propose levels from the product documentation. The product owner reviews the boundaries, questions and owners.</p>
 <p>Write requirements and tests together. Assign an owner who answers questions and reviews changes. Record decisions as Sources through MCP.</p>
 <p>Give the state of work in a typed field of the schema, such as stage. Ask a named person for missing information. Independent work can proceed while other work waits for a decision.</p></section>
-<section id="before-implementation"><h2>Before implementation</h2>
+<section id="before-implementation"><h2>Example multi-agent workflow (on the software recipe)</h2>
+<p>Joppa hardcodes no bots and no workflow. Its revisions, aliases, notes and commit-bound test records let an execution harness on top keep four roles apart: a Writer, a Reviewer, a Coder and a black-box Test writer. The steps below show one such workflow.</p>
 <p>The Reviewer agent reads the full node, its parent and the verbatim text of every linked Source. It also reads the existing mechanisms in the codebase and the Tech root. Then it scores each REQ and AC on five gates: G, A, U, M and V. Each gate scores 1 for a pass or 0 for a fail, so a node that passes all five scores 11111. A sixth gate, R for Reuse, checks the plan against the codebase:</p>
 <ol class="gates">
 <li><strong>G, Grounded.</strong> Every condition, value, limit and branch appears in the Source text. Code and tests alone are not a Source. On 0: strip the text, or ask for the Source.</li>
@@ -157,7 +158,7 @@
 <p class="evidence-note"><strong>Read green as “every Test node of the criterion passes on this commit”.</strong> The criterion shows the commit of each test result. Compare that commit with the deployed release before you treat a green card as evidence about production. A failed test keeps its failure message in the history of the criterion.</p>
 </section>
 <section id="worked-example"><h2>A suggested path from a requirement to a release</h2>
-<p>The example below follows one requirement. The agreed scope is iOS. Android and web require their own scope decision.</p>
+<p>The example below follows one requirement through the software recipe and the example workflow above. The agreed scope is iOS. Android and web require their own scope decision.</p>
 <ol class="journey">
 <li><h3>Agree on the behavior</h3><p><strong>REQ:</strong> A customer with an active subscription keeps paid access after signing in again. <strong>AC:</strong> On iOS, paid features are available after sign-in for that customer.</p><p>The owner decision is a Source, and the criterion names it. The Reviewer agent scores the criterion 11111 and R before any test exists, and finds reusable code. Then the coding agent creates two Tasks: the backend returns the subscription entitlement, and the iOS app refreshes access after sign-in.</p></li>
 <li><h3>Write the Test nodes, then run them</h3><p>Another independent agent writes the acceptance Test nodes of the criterion as a black box: the normal path, the boundaries and a safe failure. Both Tasks can be complete while the criterion is still blue: it waits for the recorded results.</p></li>
