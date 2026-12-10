@@ -19,7 +19,7 @@
 <p>Joppa is a work graph with no fixed schema: each workspace defines its own object types, parent rules, typed fields, flow relations and status rollups, and the status rule of each type (own, children, links or none) computes every colour the same way each time. People read the graph on the web board, and AI agents make every write over MCP, with a revision for each change and each test result bound to the node that it proves.</p>
 <ul class="gates" aria-label="What Joppa does">
 <li><strong>Any schema.</strong> Each workspace defines its own graph of types, parent rules, relations, flows and status rollups. Domain → Capability → REQ → AC → Test is one example recipe.</li>
-<li><strong>Scoped role memory.</strong> Guides, rules and verified lessons live in the tree. Agent hooks load the ones that match a role and a project into prompts and runs through <code>POST /api/data</code>.</li>
+<li><strong>Scoped role memory.</strong> Guides, rules and verified lessons live in the tree. At every step, a host script reads the guides and rules of the role through <code>POST /api/data</code> and freezes them into the system prompt of the agent. Agents search the verified lessons in scope through the same route.</li>
 <li><strong>Sources answer questions first.</strong> Agents read the versioned Sources before they ask anyone. They take a question to a human decision-maker only when policy or scope has a real gap.</li>
 <li><strong>Reviews and proofs pinned to revisions.</strong> A change to a node or to its Sources makes its review and its test results stale. Green means passing tests recorded on a named commit, never an agent report about itself.</li>
 </ul>
