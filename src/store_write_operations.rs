@@ -53,7 +53,7 @@ pub(crate) async fn write(
         crate::write_key::check_replayed(&*tx, &workspace, operations).await?;
         return Ok(reply);
     }
-    let (mut state, base_position) = super::state_cache::take(&*tx, &workspace).await?;
+    let (mut state, base_position, state_key) = super::state_cache::take(&*tx, &workspace).await?;
     // A Read-only member only hides the workspace from the own list.
     if state
         .members
@@ -63,9 +63,10 @@ pub(crate) async fn write(
             .iter()
             .all(|o| crate::write_key::hides_only(&o.command))
     {
+        drop(super::state_cache::restore(&workspace, state_key, state));
         return Err(access::ReadOnly.into());
     }
-    let mut previous = state.clone();
+    let mut previous = super::state_cache::restore(&workspace, state_key, state.clone());
     span.loaded_state();
     let mut events = Vec::new();
     let mut refs = BTreeMap::new();
@@ -231,7 +232,8 @@ pub(crate) async fn write(
     tx.commit().await?;
     span.committed();
     let (full, event_count) = (selected.is_none() || purged, events.len());
-    drop((previous, events, refs, input));
+    previous.discard();
+    drop((events, refs, input));
     if let Some(kept) = kept {
         kept.keep();
     }

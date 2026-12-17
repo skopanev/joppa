@@ -231,7 +231,7 @@ class PlatformConfig(unittest.TestCase):
 
     def test_the_binary_is_rust_2024_axum_0_8_with_embedded_markdown_libraries(self):
         cargo = (SOURCE / "Cargo.toml").read_text()
-        for line in ('edition = "2024"', 'rust-version = "1.90"', 'axum = "0.8"', 'deadpool-postgres = "0.14"',
+        for line in ('edition = "2024"', 'rust-version = "1.90"', 'axum = "0.8"', 'deadpool-postgres = "0.15"',
                      'tokio-postgres = "0.7"', 'reqwest = { version = "0.13"'):
             self.assertIn(line, cargo)
         self.assertRegex(cargo, r'\ntokio = \{ version = "1"')

@@ -2,7 +2,7 @@
 //! nodes that match the other filters and at least one tier. A list gives the nodes of the
 //! first tier first, then the nodes of the next tier, and so on. A tier reads every level
 //! when it names no parent, so `{}` keeps every node as the last fallback.
-use super::{Bound, NodeFilter, plain};
+use super::{Bound, NodeFilter, plain, plain_within};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -29,18 +29,25 @@ pub async fn bind(
     roots: bool,
     archived: bool,
 ) -> Result<Bound> {
-    super::super::memo::scoped(async {
-        let bound = plain(client, workspace, filter, roots, archived).await?;
-        let Some(each) = &filter.tiers else {
-            return Ok(bound);
-        };
-        // The list then reads only the kept nodes by their addresses.
-        let (kept, ranks) = rank(client, workspace, each, archived, &bound).await?;
-        let mut within = Bound::within(workspace, kept);
-        within.combination = bound.combination;
-        within.ranks = Some(ranks);
-        Ok(within)
-    })
+    super::super::memo::scoped(Box::pin(async {
+        let key = format!("bind {workspace} {roots} {archived} {filter:?}");
+        super::super::memo::kept(
+            key,
+            Box::pin(async {
+                let bound = plain(client, workspace, filter, roots, archived).await?;
+                let Some(each) = &filter.tiers else {
+                    return Ok(bound);
+                };
+                // The list then reads only the kept nodes by their addresses.
+                let (kept, ranks) = rank(client, workspace, each, archived, &bound).await?;
+                let mut within = Bound::within(workspace, kept);
+                within.combination = bound.combination;
+                within.ranks = Some(ranks);
+                Ok(within)
+            }),
+        )
+        .await
+    }))
     .await
 }
 
@@ -79,14 +86,20 @@ pub(super) async fn rank(
 ) -> Result<(Vec<String>, Ranks)> {
     let present = if archived { "TRUE" } else { "o.present" };
     let all = addresses(client, workspace, present, outer).await?;
-    let mut remaining: BTreeSet<&String> = all.iter().collect();
+    let mut remaining: BTreeSet<String> = all.iter().cloned().collect();
     let mut ranks: BTreeMap<String, usize> = BTreeMap::new();
     let mut rest = None;
+    let empty_filter = NodeFilter::default();
     for (i, tier) in tiers.iter().enumerate() {
         if remaining.is_empty() {
             break;
         }
-        let mut bound = plain(client, workspace, tier, false, archived).await?;
+        if tier == &empty_filter {
+            rest = Some(i);
+            break;
+        }
+        let mut bound =
+            plain_within(client, workspace, tier, false, archived, Some(&remaining)).await?;
         // A tier that keeps every node ends the tiers.
         if bound.keeps_all() {
             rest = Some(i);
@@ -130,17 +143,13 @@ async fn addresses(
 }
 
 /// The nodes of `remaining` that the address set of `bound` keeps.
-fn taken(bound: &Bound, remaining: &BTreeSet<&String>) -> Vec<String> {
+fn taken(bound: &Bound, remaining: &BTreeSet<String>) -> Vec<String> {
     let own: Option<HashSet<&String>> = bound.descendants.as_ref().map(|d| d.iter().collect());
     let keeps = |a: &String| {
         own.as_ref()
             .is_none_or(|set| set.contains(a) != bound.exclude)
     };
-    remaining
-        .iter()
-        .filter(|a| keeps(a))
-        .map(|a| (*a).clone())
-        .collect()
+    remaining.iter().filter(|a| keeps(a)).cloned().collect()
 }
 
 /// True when the clause of `bound` keeps only its address set, so a tier needs no SQL. A

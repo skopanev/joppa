@@ -62,17 +62,19 @@ impl Kept {
     }
 }
 
-/// The nodes that the filters keep within `kept`.
+/// The nodes that the filters keep within `kept` (and optional outer candidate set `within`).
 pub(super) async fn narrow(
     client: &impl GenericClient,
     workspace: &str,
     filter: &NodeFilter,
     archived: bool,
     mut kept: Kept,
+    within: Option<&BTreeSet<String>>,
 ) -> Result<Kept> {
     let present = if archived { "TRUE" } else { "o.present" };
     if filter.keeps() {
-        let params: [&(dyn tokio_postgres::types::ToSql + Sync); 7] = [
+        let scope: Option<Vec<&String>> = kept.only().or(within).map(|set| set.iter().collect());
+        let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![
             &workspace,
             &filter.kinds,
             &filter.not_data,
@@ -81,7 +83,12 @@ pub(super) async fn narrow(
             &filter.owners,
             &filter.assignees,
         ];
-        let rows = client.query(&keeps(present), &params).await?;
+        let mut sql = keeps(present);
+        if let Some(ref ids) = scope {
+            params.push(ids);
+            sql.push_str(" AND o.address=ANY($8::text[])");
+        }
+        let rows = client.query(&sql, &params).await?;
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
     }
     if filter.assignee.as_deref() == Some("") {
@@ -100,7 +107,8 @@ pub(super) async fn narrow(
     }
     let kinds = filter.kinds.as_deref();
     kept = by_sets(client, workspace, &filter.sets, kinds, archived, kept).await?;
-    kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept).await?;
+    kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept, within)
+        .await?;
     kept = crate::node_filter::children::narrow(client, workspace, filter, archived, kept).await?;
     let Some(wanted) = filter.blocked else {
         return Ok(kept);

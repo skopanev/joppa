@@ -18,9 +18,9 @@ pub(super) async fn record_report(
         &[&workspace],
     )
     .await?;
-    let (mut state, base_position) = state_cache::take(tx, workspace).await?;
+    let (mut state, base_position, state_key) = state_cache::take(tx, workspace).await?;
     state.alias = crate::actor_alias::current();
-    let previous = state.clone();
+    let previous = state_cache::restore(workspace, state_key, state.clone());
     let position = base_position + 1;
     let recorded_at: String = tx
         .query_one(
@@ -60,5 +60,7 @@ pub(super) async fn record_report(
             board::project_selected(tx, workspace, &state, at, Some(&previous), selected).await?;
         }
     }
-    Ok((position, state_cache::settle(tx, workspace, state).await?))
+    let kept = state_cache::settle(tx, workspace, state).await?;
+    previous.discard();
+    Ok((position, kept))
 }

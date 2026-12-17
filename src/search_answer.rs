@@ -2,9 +2,8 @@
 //! fusion and the page of results, in one repeatable-read transaction.
 use super::*;
 
-/// The public name and the search position of a workspace. A workspace whose first search
-/// rows still wait has no search state yet: it takes the name of its board and position 0.
-const STATE: &str = "SELECT COALESCE((SELECT canonical_id FROM joppa.search_state WHERE workspace=$1),(SELECT state->>'workspace_id' FROM joppa.board_cache WHERE workspace=$1),$1), COALESCE((SELECT position FROM joppa.search_state WHERE workspace=$1),0)";
+/// The public name, search position and read snapshot key of a workspace.
+const STATE: &str = "SELECT COALESCE((SELECT canonical_id FROM joppa.search_state WHERE workspace=$1),(SELECT state->>'workspace_id' FROM joppa.board_cache WHERE workspace=$1),$1), COALESCE((SELECT position FROM joppa.search_state WHERE workspace=$1),0), (SELECT b.position::text||':'||b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1)";
 
 /// The reply of one search. With semantic_status exact_match, only an exact match answers:
 /// without one the reply is None.
@@ -30,11 +29,35 @@ pub(super) async fn answer(
     let state = tx.query_one(STATE, &[home]).await?;
     let canonical: String = state.get(0);
     let position: i64 = state.get(1);
+    let snapshot: Option<String> = state.get(2);
     // The node filters keep the same objects in the counts and in each candidate list.
     let bound = match within {
-        super::Within::Filter(filter) => {
-            crate::node_filter::bind(&*tx, home, filter, false, flags.all_versions).await?
-        }
+        super::Within::Filter(filter) => match snapshot {
+            Some(snap) => {
+                crate::node_filter::memo::scoped_at(
+                    home,
+                    snap,
+                    Box::pin(crate::node_filter::bind(
+                        &*tx,
+                        home,
+                        filter,
+                        false,
+                        flags.all_versions,
+                    )),
+                )
+                .await?
+            }
+            None => {
+                Box::pin(crate::node_filter::bind(
+                    &*tx,
+                    home,
+                    filter,
+                    false,
+                    flags.all_versions,
+                ))
+                .await?
+            }
+        },
         super::Within::Addresses(addresses) => {
             crate::node_filter::Bound::within(home, addresses.to_vec())
         }

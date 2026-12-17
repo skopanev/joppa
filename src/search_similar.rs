@@ -59,12 +59,27 @@ pub async fn similar(
     };
     let scope = super::scope(pool, actor, home.clone(), all).await?;
     let mut conn = pool.get().await?;
-    let tx = conn.transaction().await?;
+    let tx = conn
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await?;
     // Recheck after network I/O: access may have been revoked while embedding.
     for ws in &scope {
         access::check(&*tx, ws, actor, false).await?;
     }
-    let bound = crate::node_filter::bind(&*tx, &home, filter, false, false).await?;
+    let bound = match crate::store::state_cache::snapshot_key(&*tx, &home).await? {
+        Some(snap) => {
+            crate::node_filter::memo::scoped_at(
+                &home,
+                snap,
+                Box::pin(crate::node_filter::bind(&*tx, &home, filter, false, false)),
+            )
+            .await?
+        }
+        None => Box::pin(crate::node_filter::bind(&*tx, &home, filter, false, false)).await?,
+    };
     let keep = super::candidates::keep("d", 7, &bound, 8);
     let rows_wanted = (offset + limit as usize + 1).min(MAX_ROWS) as i64 + 50;
     // A narrow filter keeps the HNSW index, as in candidates::nearest. The settings end with

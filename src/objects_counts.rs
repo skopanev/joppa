@@ -22,7 +22,24 @@ pub async fn count_objects(
         .await?;
     let archived = all_versions || filter.archived();
     let roots = matches!(aggregate, Aggregate::Count);
-    let bound = crate::node_filter::bind(&*conn, &workspace, filter, roots, archived).await?;
+    let bound = match crate::store::state_cache::snapshot_key(&*conn, &workspace).await? {
+        Some(snapshot) => {
+            crate::node_filter::memo::scoped_at(
+                &workspace,
+                snapshot,
+                Box::pin(crate::node_filter::bind(
+                    &*conn, &workspace, filter, roots, archived,
+                )),
+            )
+            .await?
+        }
+        None => {
+            Box::pin(crate::node_filter::bind(
+                &*conn, &workspace, filter, roots, archived,
+            ))
+            .await?
+        }
+    };
     // $1 is the workspace, $2 the archived flag, $3 to $10 the clause, $11 on the data fields.
     let keys: &[Key] = match aggregate {
         Aggregate::Count => &[],

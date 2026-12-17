@@ -42,9 +42,11 @@ pub(super) async fn project_selected(
     previous: Option<&Workspace>,
     selected: Option<std::collections::BTreeSet<String>>,
 ) -> Result<()> {
+    let started = std::time::Instant::now();
     // The reports of earlier records join this projection (record_pending.rs).
     let pending = super::record_pending::take(client, workspace).await?;
     let meta = super::state_rows::project(client, workspace, state, previous).await?;
+    let state_ms = started.elapsed().as_millis();
     let summary = super::state_rows::changed_summaries(state, selected.as_ref());
     if let Some(summaries) = summary.as_object() {
         let rows: Vec<Value> = summaries
@@ -78,6 +80,7 @@ pub(super) async fn project_selected(
     let statuses =
         crate::status_colors::effective(current.statuses.as_ref(), current.status_colors.as_ref());
     let dimensions = crate::filter_dimensions::dimensions(state);
+    let t_lists = std::time::Instant::now();
     let (had_board, filters, assignees, counts) =
         match lists::update_lists(client, workspace, state, previous, &dimensions).await? {
             Some((f, a, c)) => (true, f, a, c),
@@ -96,6 +99,7 @@ pub(super) async fn project_selected(
                 (false, filters, assignees, json!(counts))
             }
         };
+    let lists_ms = t_lists.elapsed().as_millis();
     let first_view = json!({"filters":filters,"dimensions":crate::filter_dimensions::listed(&dimensions),"computed_fields":crate::computed_fields::rules(&crate::objects::schema(state).types).keys().collect::<Vec<_>>(),"projection_version":BOARD_PROJECTION_VERSION,"object_types":object_types,"statuses":statuses,"custom_tree":custom_tree,"title":&state.title,"hidden_by":&state.hidden_by,"assignees":assignees,"members":&state.members,
         "workspace_id":state.workspace_id.as_deref().unwrap_or(workspace),"counts":counts});
     // A full projection writes parent_hash_current of every row. A later write keeps the mark.
@@ -108,11 +112,17 @@ pub(super) async fn project_selected(
         None if had_board => None,
         None => Some(super::state_rows::metadata(state)?),
     };
+    let t_objects = std::time::Instant::now();
     super::objects::project(client, workspace, state, events, selected.as_ref()).await?;
+    let objects_ms = t_objects.elapsed().as_millis();
+    let t_board = std::time::Instant::now();
     client.execute("INSERT INTO joppa.board_cache(workspace,position,state,summary,signals,first_view) VALUES($1,$2,COALESCE($3::text::jsonb,'{}'::jsonb),$4::text::jsonb,$5::text::jsonb,$6::text::jsonb) ON CONFLICT (workspace) DO UPDATE SET position=EXCLUDED.position,state=COALESCE($3::text::jsonb,board_cache.state),summary=EXCLUDED.summary,signals=EXCLUDED.signals,first_view=EXCLUDED.first_view || CASE WHEN board_cache.first_view ? 'legacy_receipts_version' THEN jsonb_build_object('legacy_receipts_version',board_cache.first_view->'legacy_receipts_version') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'status_projection' THEN jsonb_build_object('status_projection',board_cache.first_view->'status_projection') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'parent_hash_version' AND NOT EXCLUDED.first_view ? 'parent_hash_version' THEN jsonb_build_object('parent_hash_version',board_cache.first_view->'parent_hash_version') ELSE '{}'::jsonb END",
         &[&workspace,&(position as i64),&meta,&"{}",&"{}",&first_view.to_string()]).await?;
+    let board_ms = t_board.elapsed().as_millis();
+    let t_status = std::time::Instant::now();
     // A write recomputes only the nodes that it reaches. A schema change rebuilds all. A replay
     // has no previous state and keeps only some events, so only a write reads them here.
+    let full = selected.is_none();
     let updated = match (previous, selected) {
         (Some(previous), Some(dirty)) => {
             let reports: Vec<i64> = events
@@ -139,6 +149,14 @@ pub(super) async fn project_selected(
     };
     if !updated {
         super::objects::rebuild_status_projection(client, workspace, state, position).await?;
+    }
+    let status_ms = t_status.elapsed().as_millis();
+    let total_ms = started.elapsed().as_millis();
+    if total_ms >= 200 {
+        eprintln!(
+            "joppa: span project workspace={workspace} full={full} rebuild={} state_ms={state_ms} lists_ms={lists_ms} objects_ms={objects_ms} board_ms={board_ms} status_ms={status_ms} total_ms={total_ms}",
+            !updated,
+        );
     }
     Ok(())
 }

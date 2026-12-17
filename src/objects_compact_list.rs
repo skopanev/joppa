@@ -32,13 +32,21 @@ pub async fn compact_list(
         .await?;
     let head = conn
         .query_one(
-            "SELECT position,COALESCE(state->>'workspace_id',workspace) FROM joppa.board_cache WHERE workspace=$1",
+            "SELECT b.position,COALESCE(b.state->>'workspace_id',b.workspace),b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1",
             &[&workspace],
         )
         .await?;
+    let snapshot = format!("{}:{}", head.get::<_, i64>(0), head.get::<_, String>(2));
     // A status list with the archived tone or all_versions also keeps the current archived nodes.
     let archived = all_versions || filter.archived();
-    let bound = crate::node_filter::bind(&*conn, &workspace, filter, true, archived).await?;
+    let bound = crate::node_filter::memo::scoped_at(
+        &workspace,
+        snapshot,
+        Box::pin(crate::node_filter::bind(
+            &*conn, &workspace, filter, true, archived,
+        )),
+    )
+    .await?;
     let query = format!(
         "SELECT o.address,o.title,{tone} AS tone,p.total,o.document->'data'->>'assignee' AS assignee,o.present
         FROM (SELECT x.address,x.total FROM (SELECT o.address,count(*) OVER() AS total FROM joppa.objects o

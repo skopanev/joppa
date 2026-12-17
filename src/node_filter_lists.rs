@@ -75,13 +75,18 @@ async fn expand(
     let Some(kinds) = kinds.filter(|_| !archived) else {
         return Ok(None);
     };
-    let sql = "SELECT (first_view->'object_types')::text FROM joppa.board_cache WHERE workspace=$1";
-    let Some(row) = client.query_opt(sql, &[&workspace]).await? else {
-        return Ok(None);
-    };
-    let text: Option<String> = row.get(0);
-    let types: BTreeMap<String, Value> = serde_json::from_str(text.as_deref().unwrap_or("{}"))?;
-    Ok(ancestors(&types, kinds))
+    let key = format!("types {workspace}");
+    let types: Option<BTreeMap<String, Value>> = super::memo::kept(key, async {
+        let sql =
+            "SELECT (first_view->'object_types')::text FROM joppa.board_cache WHERE workspace=$1";
+        let Some(row) = client.query_opt(sql, &[&workspace]).await? else {
+            return Ok(None);
+        };
+        let text: Option<String> = row.get(0);
+        Ok(Some(serde_json::from_str(text.as_deref().unwrap_or("{}"))?))
+    })
+    .await?;
+    Ok(types.and_then(|t| ancestors(&t, kinds)))
 }
 
 /// Each type that the parents rules of `types` let be an ancestor of one of `kinds`, or None

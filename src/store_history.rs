@@ -65,38 +65,44 @@ async fn read(
     };
     let order = if s.newest { "DESC" } else { "ASC" };
     let page = s.limit + 1;
-    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-        vec![&id, &low, &high, &s.open, &page];
+    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&id, &low, &high, &page];
     params.extend(bound.params());
+    let open_filter = if s.open {
+        " AND m.position IS NULL"
+    } else {
+        ""
+    };
     let rows = conn
         .query(
             &format!(
-                "SELECT e.position, e.recorded_at::text, e.actor, e.command::text, m.actor, m.marked_at::text, m.reason, m.nodes::text, e.alias, m.alias AS mark_alias FROM joppa.events e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND e.position<=$3 AND (NOT $4 OR m.position IS NULL) AND {} ORDER BY e.position {order} LIMIT $5",
-                bound.clause(6)
+                "SELECT e.position, e.recorded_at::text, e.actor, e.command::text, m.actor, m.marked_at::text, m.reason, m.nodes::text, e.alias, m.alias AS mark_alias FROM joppa.events e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND e.position<=$3{open_filter} AND {} ORDER BY e.position {order} LIMIT $4",
+                bound.clause(5)
             ),
             &params,
         )
         .await?;
     let next_item: Option<i64> = conn
-        .query_one(
-            "SELECT min(e.position) FROM joppa.events e WHERE e.workspace=$1 AND NOT EXISTS (SELECT 1 FROM joppa.history_marks m WHERE m.workspace=e.workspace AND m.position=e.position)",
+        .query_opt(
+            "SELECT e.position FROM joppa.events e WHERE e.workspace=$1 AND NOT EXISTS (SELECT 1 FROM joppa.history_marks m WHERE m.workspace=e.workspace AND m.position=e.position) ORDER BY e.position ASC LIMIT 1",
             &[&id],
         )
         .await?
-        .get(0);
+        .map(|row| row.get(0));
     // `total` counts every entry of the read after `after`, also the entries before the cursor.
-    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&id, &s.after, &s.open];
+    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&id, &s.after];
     params.extend(bound.params());
-    let total: i64 = conn
-        .query_one(
-            &format!(
-                "SELECT count(*) FROM joppa.events e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND (NOT $3 OR m.position IS NULL) AND {}",
-                bound.clause(4)
-            ),
-            &params,
+    let total_sql = if s.open {
+        format!(
+            "SELECT count(*) FROM joppa.events e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND m.position IS NULL AND {}",
+            bound.clause(3)
         )
-        .await?
-        .get(0);
+    } else {
+        format!(
+            "SELECT count(*) FROM joppa.events e WHERE e.workspace=$1 AND e.position>$2 AND {}",
+            bound.clause(3)
+        )
+    };
+    let total: i64 = conn.query_one(&total_sql, &params).await?.get(0);
     let more = rows.len() as i64 > s.limit;
     let rows = &rows[..rows.len().min(s.limit as usize)];
     let mut items = super::history_items::items(&*conn, &id, rows).await?;

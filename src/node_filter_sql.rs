@@ -12,6 +12,7 @@ mod tiers;
 pub use keep::{Kept, kept_by_sets};
 pub use tiers::{Ranks, bind, tiers};
 
+#[derive(Clone)]
 pub struct Bound {
     workspace: String,
     descendants: Option<Vec<String>>,
@@ -61,13 +62,26 @@ pub(super) async fn plain(
     roots: bool,
     archived: bool,
 ) -> Result<Bound> {
+    plain_within(client, workspace, filter, roots, archived, None).await
+}
+
+/// `plain` narrowed by an optional candidate set `within` (used by `tiers::rank` so inner
+/// tiers never scan the full workspace outside the remaining candidates).
+pub(super) async fn plain_within(
+    client: &impl GenericClient,
+    workspace: &str,
+    filter: &NodeFilter,
+    roots: bool,
+    archived: bool,
+    within: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Bound> {
     anyhow::ensure!(archived || !filter.archived(), ARCHIVED_REFUSAL);
     let set = Box::pin(super::lists::walk(client, workspace, filter, archived)).await?;
     let start = Kept {
         set,
         exclude: false,
     };
-    let kept = keep::narrow(client, workspace, filter, archived, start).await?;
+    let kept = keep::narrow(client, workspace, filter, archived, start, within).await?;
     let (descendants, exclude) = (kept.set.map(|s| s.into_iter().collect()), kept.exclude);
     let envelope::Data {
         text: data,

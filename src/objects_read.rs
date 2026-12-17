@@ -85,12 +85,13 @@ async fn read(
         .read_only(true)
         .start()
         .await?;
-    let row=conn.query_one("SELECT position,COALESCE(state->>'workspace_id',workspace),COALESCE(state->>'reference_prefix',workspace),(first_view->'object_types')::text FROM joppa.board_cache WHERE workspace=$1", &[&workspace]).await?;
+    let row=conn.query_one("SELECT b.position,COALESCE(b.state->>'workspace_id',b.workspace),COALESCE(b.state->>'reference_prefix',b.workspace),(b.first_view->'object_types')::text,b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1", &[&workspace]).await?;
     let position: i64 = row.get(0);
     let public: String = row.get(1);
     let prefix: String = row.get(2);
     let selected: std::collections::BTreeMap<String, objects::TreeType> =
         serde_json::from_str(row.get(3))?;
+    let snapshot = format!("{position}:{}", row.get::<_, String>(4));
     if let Some(key) = scope.address {
         let id = workspace.clone();
         let mut object = read_one(&conn, workspace, public, position, prefix, scope, key).await?;
@@ -111,18 +112,23 @@ async fn read(
             "unknown link relation"
         );
     }
-    // The filters and the page share one memo, so the dependency facts run one time.
-    let reply = crate::node_filter::memo::scoped(Box::pin(super::object_list::read_list(
-        &conn,
-        workspace,
-        public,
-        position,
-        prefix,
-        selected,
-        scope,
-        needs,
-        in_relation,
-    )))
+    // The filters and the page share one memo backed by the snapshot cache.
+    let ws_key = workspace.clone();
+    let reply = crate::node_filter::memo::scoped_at(
+        &ws_key,
+        snapshot,
+        Box::pin(super::object_list::read_list(
+            &conn,
+            workspace,
+            public,
+            position,
+            prefix,
+            selected,
+            scope,
+            needs,
+            in_relation,
+        )),
+    )
     .await?;
     conn.commit().await?;
     Ok(reply)

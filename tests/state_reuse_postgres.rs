@@ -177,8 +177,9 @@ async fn a_write_after_a_write_reuses_the_state_in_memory_and_stores_the_same_ro
         match i {
             // The first write may start from the state of the setup writes of this process.
             0 => {}
-            // The write after the failed write and the writes after each external change.
-            4 | 6 | 8 => ensure!(*loads >= 1 && *reuses == 0, "A step {i}: {evidence}"),
+            // The writes after each external change reload. Step 4 reuses the restored cache
+            // after the refused write at step 3.
+            6 | 8 => ensure!(*loads >= 1 && *reuses == 0, "A step {i}: {evidence}"),
             _ => ensure!(*loads == 0 && *reuses == 1, "A step {i}: {evidence}"),
         }
     }

@@ -104,6 +104,7 @@ pub(super) async fn narrow(
     filter: &super::NodeFilter,
     archived: bool,
     mut kept: Kept,
+    outer_within: Option<&BTreeSet<String>>,
 ) -> Result<Kept> {
     let kinds = &filter.kinds;
     if let Some(changed) = &filter.changed {
@@ -133,11 +134,13 @@ pub(super) async fn narrow(
     if tests.is_empty() {
         return Ok(kept);
     }
-    let within: Option<Vec<&String>> = kept.only().map(|set| set.iter().collect());
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived, kinds, &within];
-    let mut sql = format!(
-        "SELECT o.address FROM joppa.objects o WHERE {COMMON} AND ($4::text[] IS NULL OR o.address=ANY($4::text[]))"
-    );
+    let within: Option<Vec<&String>> = kept.only().or(outer_within).map(|set| set.iter().collect());
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived, kinds];
+    let mut sql = format!("SELECT o.address FROM joppa.objects o WHERE {COMMON}");
+    if let Some(ref ids) = within {
+        params.push(ids);
+        sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
+    }
     for (path, empty) in &tests {
         params.push(*path);
         let value = format!(

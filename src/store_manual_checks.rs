@@ -35,10 +35,11 @@ pub async fn expire_manual_checks(
     if candidates.is_empty() {
         return Ok(0);
     }
-    let (state, position) = super::state_cache::take(&*tx, &workspace).await?;
+    let (state, position, state_key) = super::state_cache::take(&*tx, &workspace).await?;
+    let state = super::state_cache::restore(&workspace, state_key, state);
     let work = store(&*tx, &workspace, &state, position, &candidates);
     let changed = crate::manual_checks::on_day(day, work).await?;
-    let kept = super::state_cache::settle(&*tx, &workspace, state).await?;
+    let kept = super::state_cache::settle(&*tx, &workspace, state.into_inner()).await?;
     tx.commit().await?;
     if let Some(kept) = kept {
         kept.keep();

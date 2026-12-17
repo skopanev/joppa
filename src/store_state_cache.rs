@@ -81,6 +81,16 @@ pub(super) async fn key(client: &impl GenericClient, workspace: &str) -> Result<
     Ok(row.map(|row| (row.get(0), row.get(1))))
 }
 
+/// One text token naming the current read snapshot of `workspace` (`position:board_xmin:state_ver`).
+pub(crate) async fn snapshot_key(
+    client: &impl GenericClient,
+    workspace: &str,
+) -> Result<Option<String>> {
+    Ok(key(client, workspace)
+        .await?
+        .map(|(pos, ver)| format!("{pos}:{ver}")))
+}
+
 /// Move the kept state of `workspace` from the key `old` to `new` after a commit that changed
 /// only the board row. A changed state version or another kept key leaves the cache as it is.
 pub(super) fn rekey(workspace: &str, old: Option<Key>, new: Option<Key>) {
@@ -98,20 +108,24 @@ pub(super) fn rekey(workspace: &str, old: Option<Key>, new: Option<Key>) {
     }
 }
 
-/// The current state of `workspace` and its position. The caller holds the advisory lock of
-/// the workspace.
-pub(super) async fn take(client: &impl GenericClient, workspace: &str) -> Result<(Workspace, u64)> {
+/// The current state of `workspace`, its position and its cache key. The caller holds the
+/// advisory lock of the workspace.
+pub(super) async fn take(
+    client: &impl GenericClient,
+    workspace: &str,
+) -> Result<(Workspace, u64, Option<Key>)> {
     let kept = STATES.lock().unwrap().remove(workspace);
-    if let Some((kept_key, state)) = kept
-        && let Some(key) = key(client, workspace).await?
-        && kept_key == key
+    let current_key = key(client, workspace).await?;
+    if let (Some((kept_key, state)), Some(key)) = (kept, current_key.as_ref())
+        && kept_key == *key
     {
         crate::probe::count(&crate::probe::STATE_REUSES);
         #[cfg(debug_assertions)]
-        same_as_rows(client, workspace, &state).await?;
-        return Ok((state, key.0 as u64));
+        debug::same_as_rows(client, workspace, &state).await?;
+        return Ok((state, key.0 as u64, current_key));
     }
-    state_rows::current(client, workspace).await
+    let (state, position) = state_rows::current(client, workspace).await?;
+    Ok((state, position, current_key))
 }
 
 /// The current state of `workspace` without taking it: a copy of the kept state when its key
@@ -152,6 +166,15 @@ impl Kept {
     }
 }
 
+#[path = "store_state_cache_guard.rs"]
+mod guard;
+pub(super) use guard::restore;
+
+fn put_restored(workspace: String, key: Key, state: Workspace) {
+    let left = STATES.lock().unwrap().insert(workspace, key, state);
+    drop(left);
+}
+
 /// Read the key that the write gives, and make the state equal to a read of its rows. Call it
 /// after the last change of the transaction.
 pub(super) async fn settle(
@@ -162,29 +185,7 @@ pub(super) async fn settle(
     let Some(key) = key(client, workspace).await? else {
         return Ok(None);
     };
-    let types = crate::objects::schema(&state).types;
-    for (address, object) in &mut state.objects {
-        // A source keeps its body: the contract hash of a node reads it (parent_hash.rs).
-        let compact = types.get(&object.kind).is_some_and(|t| !t.source);
-        let has_body = compact
-            && (object.current().data.get("body").is_some()
-                || object.current().data.get("description").is_some());
-        let need_unload = compact && (!state.unloaded_objects.contains(address) || has_body);
-        if object.revisions.len() <= 1 && !need_unload {
-            continue;
-        }
-        let object = std::sync::Arc::make_mut(object);
-        object
-            .revisions
-            .drain(..object.revisions.len().saturating_sub(1));
-        if need_unload {
-            state.unloaded_objects.insert(address.clone());
-            if let Some(data) = object.revisions[0].data.as_object_mut() {
-                data.remove("body");
-                data.remove("description");
-            }
-        }
-    }
+    guard::compact_objects(&mut state);
     for requirement in state.requirements.values_mut() {
         if requirement.revisions.len() > 1 {
             let requirement = std::sync::Arc::make_mut(requirement);
@@ -209,39 +210,6 @@ pub(super) async fn settle(
     }))
 }
 
-/// In a debug build, each reuse proves that the kept state is the state of the rows.
 #[cfg(debug_assertions)]
-async fn same_as_rows(
-    client: &impl GenericClient,
-    workspace: &str,
-    kept: &Workspace,
-) -> Result<()> {
-    let (rows, _) = state_rows::current(client, workspace).await?;
-    // This proof is not a load of the write: the counter stays as it was.
-    crate::probe::STATE_LOADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-    let (kept_json, rows_json) = (serde_json::to_value(kept)?, serde_json::to_value(&rows)?);
-    ensure!(
-        kept_json == rows_json && kept.unloaded_objects == rows.unloaded_objects,
-        "the kept state of {workspace} differs from its rows at {}",
-        first_difference(&kept_json, &rows_json, String::new())
-            .unwrap_or_else(|| "unloaded_objects".into())
-    );
-    Ok(())
-}
-
-/// The path of the first value that differs, with both values.
-#[cfg(debug_assertions)]
-fn first_difference(kept: &Value, rows: &Value, path: String) -> Option<String> {
-    match (kept, rows) {
-        (Value::Object(k), Value::Object(r)) => k.keys().chain(r.keys()).find_map(|key| {
-            let (a, b) = (k.get(key), r.get(key));
-            let (a, b) = (a.unwrap_or(&Value::Null), b.unwrap_or(&Value::Null));
-            first_difference(a, b, format!("{path}/{key}"))
-        }),
-        (Value::Array(k), Value::Array(r)) if k.len() == r.len() => {
-            let mut pairs = k.iter().zip(r).enumerate();
-            pairs.find_map(|(i, (a, b))| first_difference(a, b, format!("{path}/{i}")))
-        }
-        _ => (kept != rows).then(|| format!("{path}: kept {kept}, rows {rows}")),
-    }
-}
+#[path = "store_state_cache_debug.rs"]
+mod debug;

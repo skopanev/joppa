@@ -61,6 +61,7 @@ pub(in crate::store) async fn update(
     let targets: Vec<String> = tested.iter().cloned().collect();
     let dims = crate::filter_dimensions::dimensions(state);
     let dim_keys: Vec<String> = dims.iter().map(|d| d.field.clone()).collect();
+    let started = std::time::Instant::now();
     let (statuses, loaded) =
         super::reports::state_statuses_with(client, workspace, state, &targets, &dim_keys).await?;
     let loaded = (!dims.is_empty()).then_some(loaded);
@@ -69,6 +70,7 @@ pub(in crate::store) async fn update(
         .map(|a| json!({"address":a,"value":statuses.get(a)}))
         .collect();
     store_rows(client, workspace, "test_status", &rows).await?;
+    let reports_ms = started.elapsed().as_millis();
     let covered = tested.clone();
     let mut nodes = tested;
     // Each parent and each links target above a recomputed node.
@@ -91,15 +93,31 @@ pub(in crate::store) async fn update(
             }
         }
     }
+    let t_rows = std::time::Instant::now();
     let rows = Rows::read(client, workspace, &nodes).await?;
+    let rows_ms = t_rows.elapsed().as_millis();
+    let t_rollup = std::time::Instant::now();
     let Ok(patches) = rows.patches(&types, &nodes) else {
         return Ok(false);
     };
     store_rows(client, workspace, "rollup", &patches).await?;
     stamp(client, workspace, position).await?;
+    let rollup_ms = t_rollup.elapsed().as_millis();
+    let t_computed = std::time::Instant::now();
     super::computed::update(client, workspace, state, previous, &dirty, &nodes).await?;
+    let computed_ms = t_computed.elapsed().as_millis();
+    let t_dims = std::time::Instant::now();
     let loaded = loaded.map(|l| (&covered, l));
     super::dimensions::update(client, workspace, (state, previous), &dirty, &nodes, loaded).await?;
+    let dims_ms = t_dims.elapsed().as_millis();
+    let total_ms = started.elapsed().as_millis();
+    if total_ms >= 200 {
+        eprintln!(
+            "joppa: span delta workspace={workspace} dirty={} nodes={} reports_ms={reports_ms} rows_ms={rows_ms} rollup_ms={rollup_ms} computed_ms={computed_ms} dims_ms={dims_ms} total_ms={total_ms}",
+            dirty.len(),
+            nodes.len(),
+        );
+    }
     Ok(true)
 }
 
@@ -137,14 +155,26 @@ impl Rows {
             linked: BTreeMap::new(),
         };
         let mut present = BTreeSet::new();
-        for r in client.query("SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text FROM joppa.objects WHERE workspace=$1 AND (address=ANY($2) OR parent=ANY($3) OR address=ANY($4))", &[&workspace, &nodes, &keys, &sources]).await? {
+        let mut addrs: Vec<&str> = nodes.iter().map(|s| s.as_str()).collect();
+        addrs.extend(sources.iter().map(String::as_str));
+        addrs.sort_unstable();
+        addrs.dedup();
+        let sql = "SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text FROM joppa.objects WHERE workspace=$1 AND address=ANY($2) UNION SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text FROM joppa.objects WHERE workspace=$1 AND parent=ANY($3)";
+        for r in client.query(sql, &[&workspace, &addrs, &keys]).await? {
             let item = base_row(&r);
             let address: String = r.get(0);
-            let parse = |i: usize| r.get::<_, Option<String>>(i).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+            let parse = |i: usize| {
+                r.get::<_, Option<String>>(i)
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or(Value::Null)
+            };
             if item["present"] == true {
                 present.insert(address.clone());
                 if let Some(p) = item["parent"].as_str() {
-                    out.children.entry(resolve(p.to_owned())).or_default().push(address.clone());
+                    out.children
+                        .entry(resolve(p.to_owned()))
+                        .or_default()
+                        .push(address.clone());
                 }
             }
             out.stored.insert(address.clone(), (parse(6), parse(7)));

@@ -114,13 +114,13 @@ pub(super) async fn read_list(
     // Without a parent and without a filter, a list gives the roots. A related_to list and a
     // member read read every level.
     // A status list with the archived tone also keeps the current archived nodes.
-    let bound = crate::node_filter::bind(
+    let bound = Box::pin(crate::node_filter::bind(
         conn,
         &workspace,
         &scope.filter,
         related_to.is_none() && in_relation.is_none(),
         scope.all_versions || scope.filter.archived(),
-    )
+    ))
     .await?;
     let bind_ms = started.elapsed().as_millis();
     let (after_filter, order) = if inbox {

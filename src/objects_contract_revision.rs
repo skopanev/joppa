@@ -173,31 +173,54 @@ pub(crate) fn validate_title_length(w: &Workspace, cmd: &Command) -> Result<()> 
     Ok(())
 }
 
-/// Validate one step inside a batch: O(log N) on the saved node for a non-ledger save,
-/// else full `validate_changed`.
+/// Validate one step inside a batch: O(log N) on the saved node for any `save_object` when
+/// schema and aliases did not change, else full `validate_changed`. The batch still calls
+/// `validate_changed` once after the loop.
 pub fn validate_step(w: &Workspace, before: &Workspace, command: &Command) -> Result<()> {
     let rev = |s: &Workspace| s.tree_schema.last().map(|r| r.revision);
     if rev(w) == rev(before)
         && w.object_aliases == before.object_aliases
-        && let Some(key) = is_non_ledger_save(w, command)
+        && let Command::SaveObject(crate::commands::SaveObjectOp { kind, id, .. }) = command
         && let Some(schema_rev) = w.tree_schema.last()
     {
         let types = &schema_rev.types;
+        let key = resolve_address(w, &address(kind, id)).to_owned();
         if let Some(o) = w.objects.get(&key).filter(|o| o.current().present) {
-            ensure!(
-                types.contains_key(&o.kind),
-                "object type is absent from the tree schema"
-            );
-            validate_required_fields_loaded(
-                &types[&o.kind],
-                &o.current().data,
-                w.unloaded_objects.contains(&key),
-            )?;
-            let parent = o.current().parent.as_deref();
-            parent_valid(types, w, &o.kind, parent, Some(&key))?;
-            parent_cycle(w, &key, parent)?;
+            validate_one(types, w, &key, o)?;
+            if let Some(parent) = o.current().parent.as_deref() {
+                let pkey = resolve_address(w, parent).to_owned();
+                if let Some(po) = w.objects.get(&pkey).filter(|po| {
+                    po.current().present
+                        && before
+                            .objects
+                            .get(&pkey)
+                            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, po))
+                }) {
+                    validate_one(types, w, &pkey, po)?;
+                }
+            }
         }
         return Ok(());
     }
     validate_changed(w, before)
+}
+
+fn validate_one(
+    types: &BTreeMap<String, TreeType>,
+    w: &Workspace,
+    key: &str,
+    o: &Object,
+) -> Result<()> {
+    ensure!(
+        types.contains_key(&o.kind),
+        "object type is absent from the tree schema"
+    );
+    validate_required_fields_loaded(
+        &types[&o.kind],
+        &o.current().data,
+        w.unloaded_objects.contains(key),
+    )?;
+    let parent = o.current().parent.as_deref();
+    parent_valid(types, w, &o.kind, parent, Some(key))?;
+    parent_cycle(w, key, parent)
 }
