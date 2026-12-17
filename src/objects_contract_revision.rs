@@ -75,7 +75,11 @@ pub fn validate_tree(w: &Workspace) -> Result<()> {
             types.contains_key(&o.kind),
             "object type is absent from the tree schema"
         );
-        validate_required_fields(&types[&o.kind], &o.current().data)?;
+        validate_required_fields_loaded(
+            &types[&o.kind],
+            &o.current().data,
+            w.unloaded_objects.contains(key),
+        )?;
         parent_valid(&types, w, &o.kind, o.current().parent.as_deref(), Some(key))?;
         parent_cycle(w, key, o.current().parent.as_deref())?;
     }
@@ -109,7 +113,11 @@ pub fn validate_changed(w: &Workspace, before: &Workspace) -> Result<()> {
             types.contains_key(&o.kind),
             "object type is absent from the tree schema"
         );
-        validate_required_fields(&types[&o.kind], &o.current().data)?;
+        validate_required_fields_loaded(
+            &types[&o.kind],
+            &o.current().data,
+            w.unloaded_objects.contains(key),
+        )?;
         parent_valid(&types, w, &o.kind, parent, Some(key))?;
         parent_cycle(w, key, parent)?;
     }
@@ -180,7 +188,11 @@ pub fn validate_step(w: &Workspace, before: &Workspace, command: &Command) -> Re
                 types.contains_key(&o.kind),
                 "object type is absent from the tree schema"
             );
-            validate_required_fields(&types[&o.kind], &o.current().data)?;
+            validate_required_fields_loaded(
+                &types[&o.kind],
+                &o.current().data,
+                w.unloaded_objects.contains(&key),
+            )?;
             let parent = o.current().parent.as_deref();
             parent_valid(types, w, &o.kind, parent, Some(&key))?;
             parent_cycle(w, &key, parent)?;

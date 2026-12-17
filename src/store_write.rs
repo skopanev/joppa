@@ -20,4 +20,6 @@ pub use item_ids::*;
 mod archive_gate;
 #[path = "store_write_operations.rs"]
 mod operations;
+#[path = "store_write_span.rs"]
+mod span;
 pub(crate) use operations::*;

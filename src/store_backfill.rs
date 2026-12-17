@@ -92,9 +92,46 @@ pub async fn catch_up_parent_hashes(pool: &Pool) -> Result<usize> {
         let (state, _) = state_rows::current(&*tx, &id).await?;
         let keys: Vec<&String> = state.objects.keys().collect();
         for part in keys.chunks(super::stream::PART) {
+            let mut need = std::collections::BTreeSet::new();
+            for &a in part {
+                if state.unloaded_objects.contains(a) {
+                    need.insert(a.clone());
+                }
+                if let Some(p) = state.objects[a]
+                    .current()
+                    .parent
+                    .as_deref()
+                    .map(|p| crate::objects::resolve_address(&state, p))
+                    && state.unloaded_objects.contains(p)
+                {
+                    need.insert(p.to_owned());
+                }
+            }
+            let mut hydrated = std::collections::BTreeMap::<String, crate::objects::Object>::new();
+            if !need.is_empty() {
+                let list: Vec<String> = need.into_iter().collect();
+                let sql = "SELECT key,value::text FROM joppa.state_entries WHERE workspace=$1 AND section='objects' AND key=ANY($2)";
+                super::stream::each(&*tx, sql, &[&id, &list], |row| {
+                    hydrated.insert(row.get(0), serde_json::from_str(row.get(1))?);
+                    Ok(())
+                })
+                .await?;
+            }
+            let hash_of = |addr: &str| match hydrated.get(addr) {
+                Some(loaded) => crate::objects::contract_hash_of(&state, loaded),
+                None => crate::objects::contract_hash(&state, addr),
+            };
             let values: Vec<Value> = part
                 .iter()
-                .map(|a| json!({"address": a, "hash": crate::objects::parent_hash_current(&state, a), "own": crate::objects::contract_hash(&state, a)}))
+                .map(|a| {
+                    let parent_hash = state.objects[*a]
+                        .current()
+                        .parent
+                        .as_deref()
+                        .map(|p| crate::objects::resolve_address(&state, p))
+                        .and_then(&hash_of);
+                    json!({"address": a, "hash": parent_hash, "own": hash_of(a)})
+                })
                 .collect();
             tx.execute("UPDATE joppa.objects o SET parent_hash_current=x.hash,contract_hash=x.own FROM jsonb_to_recordset($2::text::jsonb) AS x(address text,hash text,own text) WHERE o.workspace=$1 AND o.address=x.address AND (o.parent_hash_current IS DISTINCT FROM x.hash OR o.contract_hash IS DISTINCT FROM x.own)", &[&id, &json!(values).to_string()]).await?;
         }

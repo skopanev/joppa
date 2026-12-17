@@ -29,6 +29,7 @@ pub(crate) async fn write(
         json!({"batch":batch, "operations":operations})
     };
     let name = workspace;
+    let mut span = super::span::WriteSpan::start();
     // The writers of one workspace wait here, so they hold at most 1 connection.
     let _turn = super::writer::turn(name).await;
     let mut conn = pool.get().await?;
@@ -41,6 +42,7 @@ pub(crate) async fn write(
         access::check(&*tx, &workspace, actor, false).await?;
     }
     super::remote::lock(&*tx, &workspace).await?;
+    span.waited();
     ensure!(actor != "joppa-access", "internal enrollment operation");
     super::writer::resolved(name, &workspace);
     if let Some(reply) = receipts::replayed(
@@ -64,6 +66,7 @@ pub(crate) async fn write(
         return Err(access::ReadOnly.into());
     }
     let mut previous = state.clone();
+    span.loaded_state();
     let mut events = Vec::new();
     let mut refs = BTreeMap::new();
     let mut results = vec![];
@@ -174,6 +177,7 @@ pub(crate) async fn write(
     crate::objects::validate_changed(&state, &previous)?;
     register_batch(&*tx, &workspace, &state, &mcp_items).await?;
     ensure_notes(&*tx, &workspace, &mut state, &mut events, base_position).await?;
+    span.applied();
     let selected = state_rows::affected(&state, Some(&previous))?;
     // The search rows of the reached objects follow later (search_pending.rs).
     let position = (base_position, base_position + events.len() as u64);
@@ -188,9 +192,11 @@ pub(crate) async fn write(
         super::search_pending::add(&*tx, &workspace, None, position).await?;
     }
     super::search_pending::add(&*tx, &workspace, selected.as_ref(), position).await?;
+    span.affected();
     let at = (events.as_slice(), base_position + events.len() as u64);
     let reached = selected.clone();
     super::board::project_selected(&*tx, &workspace, &state, at, Some(&previous), reached).await?;
+    span.projected();
     let mut result = if batch {
         json!({"results":results})
     } else {
@@ -223,18 +229,19 @@ pub(crate) async fn write(
         super::state_cache::settle(&*tx, &workspace, state).await?
     };
     tx.commit().await?;
+    span.committed();
+    let (full, event_count) = (selected.is_none() || purged, events.len());
+    drop((previous, events, refs, input));
     if let Some(kept) = kept {
         kept.keep();
     }
     if purged {
         super::remove_folder(&workspace).await;
     }
-    // A write that reached every object frees a copy of the workspace.
-    let full = selected.is_none() || purged;
-    drop((previous, events, refs, input));
     if full {
         super::stream::trim_heap();
     }
     super::search_indexer::wake();
+    span.finish(&workspace, operations.len(), event_count);
     Ok(result)
 }

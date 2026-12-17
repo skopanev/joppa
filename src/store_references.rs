@@ -71,6 +71,19 @@ pub(super) async fn remove(
             )
             .await?;
         let (mut state, base) = state_rows::current(client, id).await?;
+        let mut to_hydrate = vec![];
+        for addr in sources(&state, workspace) {
+            let resolved = crate::objects::resolve_address(&state, &addr).to_owned();
+            if let Some(p) = state
+                .objects
+                .get(&resolved)
+                .and_then(|o| o.current().parent.as_deref())
+            {
+                to_hydrate.push(crate::objects::resolve_address(&state, p).to_owned());
+            }
+            to_hydrate.push(resolved);
+        }
+        state_rows::hydrate_objects(client, id, &mut state, &to_hydrate).await?;
         let previous = state.clone();
         let command = Command::RemoveWorkspaceReferences {
             workspace: workspace.to_owned(),

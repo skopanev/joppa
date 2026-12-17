@@ -88,7 +88,7 @@ async fn setup_template_ws(
     let tx = conn.transaction().await?;
     tx.execute(
         "INSERT INTO joppa.state_entries(workspace,section,key,value,kind,compact)
-         SELECT $1, 'objects', 'domain:d' || g, jsonb_set(s.value, '{id}', to_jsonb('d' || g::text)), 'domain', s.compact
+         SELECT $1, 'objects', 'domain:d' || g, jsonb_set(s.value, '{id}', to_jsonb('d' || g::text)), 'domain', jsonb_set(s.compact, '{id}', to_jsonb('d' || g::text))
          FROM joppa.state_entries s, generate_series(1::bigint, $2::bigint) g
          WHERE s.workspace=$1 AND s.section='objects' AND s.key='domain:d0'",
         &[&ws, &add_domains],

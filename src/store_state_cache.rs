@@ -17,14 +17,16 @@ use std::sync::{LazyLock, Mutex};
 /// The position, and the row version of the board row with the state version.
 pub(super) type Key = (i64, String);
 
-/// The most objects of the kept states together.
+/// The most objects of the kept states together, and how often steady writes trim the heap.
 const CAP: usize = 100_000;
+const TRIM_EVERY: u64 = 64;
 
 /// The kept states, each with its key and the tick of its last use.
 #[derive(Default)]
 struct Cache {
     states: HashMap<String, (Key, Workspace, u64)>,
     tick: u64,
+    keeps: u64,
 }
 
 impl Cache {
@@ -136,12 +138,14 @@ pub(super) struct Kept {
 impl Kept {
     /// Keep the state. Call it only after the commit succeeded.
     pub(super) fn keep(self) {
-        let left = STATES
-            .lock()
-            .unwrap()
-            .insert(self.workspace, self.key, self.state);
-        // A state that left the cache frees a whole workspace: the heap gives it back.
-        if left.iter().any(|w| w.objects.len() > super::stream::PART) {
+        let (left, trim) = {
+            let mut cache = STATES.lock().unwrap();
+            cache.keeps += 1;
+            let trim = cache.keeps.is_multiple_of(TRIM_EVERY);
+            (cache.insert(self.workspace, self.key, self.state), trim)
+        };
+        // Give freed arena pages back on large evictions and periodically on steady writes.
+        if trim || left.iter().any(|w| w.objects.len() > super::stream::PART) {
             drop(left);
             super::stream::trim_heap();
         }
@@ -161,22 +165,21 @@ pub(super) async fn settle(
     let types = crate::objects::schema(&state).types;
     for (address, object) in &mut state.objects {
         // A source keeps its body: the contract hash of a node reads it (parent_hash.rs).
-        let compact = types.get(&object.kind).is_some_and(|t| {
-            t.inbox == Some(true) && ["group", "document"].contains(&t.role.as_str()) && !t.source
-        });
-        let compact = compact && !state.unloaded_objects.contains(address);
-        // An object with one revision that keeps its data stays shared, without a copy.
-        if object.revisions.len() <= 1 && !compact {
+        let compact = types.get(&object.kind).is_some_and(|t| !t.source);
+        let has_body = compact
+            && (object.current().data.get("body").is_some()
+                || object.current().data.get("description").is_some());
+        let need_unload = compact && (!state.unloaded_objects.contains(address) || has_body);
+        if object.revisions.len() <= 1 && !need_unload {
             continue;
         }
         let object = std::sync::Arc::make_mut(object);
         object
             .revisions
             .drain(..object.revisions.len().saturating_sub(1));
-        // A compact row has no body and no description in the data of its revision.
-        if compact && state.unloaded_objects.insert(address.clone()) {
-            let data = &mut object.revisions[0].data;
-            if let Some(data) = data.as_object_mut() {
+        if need_unload {
+            state.unloaded_objects.insert(address.clone());
+            if let Some(data) = object.revisions[0].data.as_object_mut() {
                 data.remove("body");
                 data.remove("description");
             }

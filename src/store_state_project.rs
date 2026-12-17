@@ -1,14 +1,15 @@
 //! Part of `store_state`: `project` and the items after it, moved from store_state.rs unchanged.
 use super::*;
 
-/// Store only changed current rows and changed verification revisions.
+/// Store only changed current rows and changed verification revisions. Returns the serialized
+/// meta row when light sections changed, or None when they matched `previous`.
 pub(crate) async fn project(
     client: &impl GenericClient,
     workspace: &str,
     state: &Workspace,
     previous: Option<&Workspace>,
-) -> Result<()> {
-    let (changed, removed) = changed_entries(state, previous)?;
+) -> Result<Option<String>> {
+    let ((changed, removed), meta) = changed_entries_with_meta(state, previous)?;
     let changed: Vec<Value> = changed
         .iter()
         .map(|((section, key), value)| json!({"section":section,"key":key,"value":value}))
@@ -63,7 +64,7 @@ pub(crate) async fn project(
         let body = json!(part).to_string();
         client.execute("INSERT INTO joppa.state_revisions(workspace,section,key,revision,value) SELECT $1,x.section,x.key,x.revision,x.value FROM jsonb_to_recordset($2::text::jsonb) x(section text,key text,revision integer,value jsonb) ON CONFLICT(workspace,section,key,revision) DO UPDATE SET value=EXCLUDED.value WHERE state_revisions.value IS DISTINCT FROM EXCLUDED.value AND state_revisions.section<>'tree_schema'", &[&workspace, &body]).await?;
     }
-    Ok(())
+    Ok(meta)
 }
 
 pub(crate) async fn hydrate_revision(

@@ -98,7 +98,7 @@ impl RequiredFieldRule {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SchemaRevision {
     pub revision: u32,
     pub types: BTreeMap<String, TreeType>,

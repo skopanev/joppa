@@ -1,10 +1,7 @@
 //! Part of `objects`: `sync_with` and the items after it, moved from objects.rs unchanged.
 use super::*;
 
-/// `sync` that can leave unchanged sibling criteria of a revised specification alone.
-/// With `force_siblings`, every criterion of the specification gets a new revision.
-/// With `skip_requirements`, requirement objects keep their stored revisions.
-/// `spec_reason` replaces the reason of the new specification revision.
+/// `sync` that can leave unchanged sibling criteria alone and skip requirement revisions.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_with(
     w: &mut Workspace,
@@ -152,12 +149,25 @@ pub(crate) fn sync_with(
             let requirement = parent.as_ref().and_then(|p| rows.get(p)).map(|(_, _, d)| d);
             crate::consumer_migration::fill(t, &mut data, requirement);
         }
-        let changed = obj
-            .revisions
-            .last()
-            .is_none_or(|v| v.data != data || v.parent != parent || !v.present)
-            || forced;
+        let unloaded = w.unloaded_objects.contains(key);
+        let same_data = |v: &ObjectRevision| {
+            if !unloaded {
+                return v.data == data;
+            }
+            let mut cmp = data.clone();
+            cmp.as_object_mut()
+                .map(|m| (m.remove("body"), m.remove("description")));
+            v.data == cmp
+        };
+        let changed = forced
+            || obj
+                .revisions
+                .last()
+                .is_none_or(|v| !same_data(v) || v.parent != parent || !v.present);
         if changed {
+            if unloaded {
+                w.unloaded_objects.remove(key);
+            }
             let (relations, older_links) = obj
                 .revisions
                 .last()
@@ -171,7 +181,7 @@ pub(crate) fn sync_with(
             let contract = obj
                 .revisions
                 .last()
-                .filter(|v| v.data == data && v.parent == parent && v.present)
+                .filter(|v| same_data(v) && v.parent == parent && v.present)
                 .filter(|_| keeps_contract)
                 .map(|v| [revision, contract_of(v)]);
             std::sync::Arc::make_mut(obj)

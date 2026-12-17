@@ -1,7 +1,7 @@
 //! The current rows that a write changes. A write changes few of the many objects and
 //! requirements, so it serializes only those. The rows are the same as a comparison of the
 //! `entries` of the whole workspace before and after the write.
-use super::light::light;
+use super::light::{light, same_light};
 use super::*;
 use crate::model::Requirement;
 use crate::objects::Object;
@@ -85,17 +85,32 @@ fn section<T>(
 
 /// The rows of `state` that differ from the rows of `previous`, and the rows of `previous`
 /// that `state` does not have. Without `previous`, every row of `state` changed.
+#[allow(dead_code)]
 pub(crate) fn changed_entries(state: &Workspace, previous: Option<&Workspace>) -> Result<Diff> {
-    let current = entries(&light(state))?;
-    let before = previous.map(|p| entries(&light(p))).transpose()?;
-    let before = before.unwrap_or_default();
-    let removed = before.keys().filter(|key| !current.contains_key(*key));
-    let removed = removed.cloned().collect();
-    let changed = current
-        .into_iter()
-        .filter(|(key, value)| before.get(key) != Some(value))
-        .collect();
-    let mut diff = (changed, removed);
+    Ok(changed_entries_with_meta(state, previous)?.0)
+}
+
+/// `changed_entries` plus the serialized `meta` row when light sections changed or `previous`
+/// is absent. When light sections match `previous`, it skips serializing them and returns None.
+pub(crate) fn changed_entries_with_meta(
+    state: &Workspace,
+    previous: Option<&Workspace>,
+) -> Result<(Diff, Option<String>)> {
+    let (mut diff, meta) = if previous.is_some_and(|p| same_light(state, p)) {
+        ((Entries::new(), Vec::new()), None)
+    } else {
+        let current = entries(&light(state))?;
+        let meta = current[&("meta".into(), String::new())].to_string();
+        let before = previous.map(|p| entries(&light(p))).transpose()?;
+        let before = before.unwrap_or_default();
+        let removed = before.keys().filter(|key| !current.contains_key(*key));
+        let removed = removed.cloned().collect();
+        let changed = current
+            .into_iter()
+            .filter(|(key, value)| before.get(key) != Some(value))
+            .collect();
+        ((changed, removed), Some(meta))
+    };
     let empty = Workspace::default();
     let old = previous.unwrap_or(&empty);
     let objects = (&state.objects, &old.objects);
@@ -158,5 +173,5 @@ pub(crate) fn changed_entries(state: &Workspace, previous: Option<&Workspace>) -
                 .map(|key| (name.to_owned(), key.clone())),
         );
     }
-    Ok(diff)
+    Ok((diff, meta))
 }

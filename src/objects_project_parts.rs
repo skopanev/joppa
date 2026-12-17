@@ -89,6 +89,25 @@ pub(super) async fn existing_of(
     Ok(existing)
 }
 
+/// Full object state rows loaded temporarily for one streaming projection chunk.
+pub(super) async fn load_objects(
+    client: &impl GenericClient,
+    workspace: &str,
+    addresses: &[String],
+) -> Result<BTreeMap<String, objects::Object>> {
+    let mut loaded = BTreeMap::new();
+    if addresses.is_empty() {
+        return Ok(loaded);
+    }
+    let sql = "SELECT key,value::text FROM joppa.state_entries WHERE workspace=$1 AND section='objects' AND key=ANY($2)";
+    each(client, sql, &[&workspace, &addresses], |row| {
+        loaded.insert(row.get(0), serde_json::from_str(row.get(1))?);
+        Ok(())
+    })
+    .await?;
+    Ok(loaded)
+}
+
 /// The registered item IDs of the objects of one step.
 pub(super) async fn registered_of(
     client: &impl GenericClient,

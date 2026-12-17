@@ -22,6 +22,11 @@ pub const PARENT_HASH_FIELDS: [&str; 4] = [
 /// hash never depends on how the state loads.
 pub fn contract_hash(w: &Workspace, address: &str) -> Option<String> {
     let o = w.objects.get(resolve_address(w, address))?;
+    contract_hash_of(w, o)
+}
+
+/// The contract hash of `o` against `w`, used when `o` was hydrated for one projection step.
+pub fn contract_hash_of(w: &Workspace, o: &Object) -> Option<String> {
     let types = schema(w).types;
     let t = types.get(&o.kind)?;
     let compact = t.inbox == Some(true) && ["group", "document"].contains(&t.role.as_str());

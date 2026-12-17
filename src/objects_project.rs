@@ -6,6 +6,8 @@ use super::*;
 use crate::store::stream::{PART, each};
 #[path = "objects_field_changes.rs"]
 mod field_changes;
+#[path = "objects_project_hydrate.rs"]
+mod hydrate;
 #[path = "objects_project_parts.rs"]
 mod parts;
 use parts::{Pending, delete_links, existing_of, redact, registered_of, stale_sources};
@@ -56,12 +58,23 @@ pub(in crate::store) async fn project(
     } else {
         false
     };
+    let source_changed = hydrate::source_changed(state, events);
     let mut pending = Pending::default();
     let mut sources: Vec<String> = vec![];
     for step in keys.chunks(PART) {
         // Read each current projection once. History rows never change after insertion.
         let existing = existing_of(client, workspace, step).await?;
         let registered = registered_of(client, workspace, prefix, step).await?;
+        let hydrated = hydrate::hydrate_step(
+            client,
+            workspace,
+            state,
+            step,
+            &existing,
+            selected,
+            (schema_changed, source_changed),
+        )
+        .await?;
         let (docs, revisions, links, ids, changes) = (
             &mut pending.docs,
             &mut pending.revisions,
@@ -105,15 +118,28 @@ pub(in crate::store) async fn project(
                     )
                 };
             }
-            let document = if state.unloaded_objects.contains(address) {
-                previous.context("unloaded object projection is missing")?["document"].clone()
-            } else {
+            let unloaded = state.unloaded_objects.contains(address);
+            let full = hydrated.get(address);
+            let document = if !unloaded {
                 crate::relations::stored_document(r)?
+            } else if let Some(loaded) = full {
+                crate::relations::stored_document(loaded.current())?
+            } else {
+                previous.context("unloaded object projection is missing")?["document"].clone()
             };
+            let description = if !unloaded {
+                r.data["body"].clone()
+            } else if let Some(loaded) = full {
+                loaded.current().data["body"].clone()
+            } else {
+                previous.unwrap()["description"].clone()
+            };
+            let (contract_hash, parent_hash_current) =
+                hydrate::hashes(state, address, r, previous, &hydrated);
             // The journal position of the first revision, as the stored row keeps it.
             let created = previous.and_then(|p| p["created_position"].as_u64());
             let created = created.or(obj.revisions.first().map(|first| first.position));
-            let doc = json!({"address":address,"kind":obj.kind,"local_id":obj.id,"revision":r.revision,"parent":r.parent,"present":r.present,"title":r.data["title"],"owner":r.data["owner"],"description":if state.unloaded_objects.contains(address) {previous.unwrap()["description"].clone()} else {r.data["body"].clone()},"document_at":r.at,"inbox_status":r.data["status"].as_str().unwrap_or("unprocessed"),"document":document,"signal":signal,"process":objects::process(state,address),"parent_hash_current":objects::parent_hash_current(state,address),"contract_hash":objects::contract_hash(state,address),"created_position":created});
+            let doc = json!({"address":address,"kind":obj.kind,"local_id":obj.id,"revision":r.revision,"parent":r.parent,"present":r.present,"title":r.data["title"],"owner":r.data["owner"],"description":description,"document_at":r.at,"inbox_status":r.data["status"].as_str().unwrap_or("unprocessed"),"document":document,"signal":signal,"process":objects::process(state,address),"parent_hash_current":parent_hash_current,"contract_hash":contract_hash,"created_position":created});
             if previous != Some(&doc) {
                 docs.push(doc);
             }

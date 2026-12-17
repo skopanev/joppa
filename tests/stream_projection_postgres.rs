@@ -176,7 +176,8 @@ async fn status_rebuild_streams_reads_and_chunks_column_writes_by_500() -> Resul
         "INSERT INTO joppa.state_entries(workspace, section, key, value, kind, compact)
          SELECT $1, 'objects', 'ac:a' || g,
                 jsonb_set(jsonb_set(s.value, '{id}', to_jsonb('a' || g::text)), '{revisions,0,relations,related,edges,0,to}', '\"goal:g_old\"'::jsonb),
-                'ac', s.compact
+                'ac',
+                jsonb_set(jsonb_set(s.compact, '{id}', to_jsonb('a' || g::text)), '{revisions,0,relations,related,edges,0,to}', '\"goal:g_old\"'::jsonb)
          FROM joppa.state_entries s, generate_series(1::bigint, 1195::bigint) g
          WHERE s.workspace=$1 AND s.section='objects' AND s.key='ac:a0'",
         &[&ws],

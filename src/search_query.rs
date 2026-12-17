@@ -126,7 +126,7 @@ pub(super) enum Within<'a> {
 }
 
 /// Maximum wait for query embedding (slot and HTTP) before falling back to word search.
-pub const QUERY_EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+pub const QUERY_EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
 
 /// The ranked reply of one search in `scope`. Without an actor the caller checked the access.
 async fn rank(

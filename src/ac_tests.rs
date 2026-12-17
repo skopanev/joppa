@@ -27,7 +27,7 @@ pub struct AcTestsRevision {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct AcTests {
     pub revisions: Vec<AcTestsRevision>,
 }

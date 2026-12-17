@@ -30,9 +30,9 @@ pub(crate) async fn current(
     // whole workspace. Only meta and the small sections fold into `value`.
     let mut sections = Sections::default();
     crate::probe::count(&crate::probe::STATE_LOADS);
-    // The compact inbox types come from the board row once, not once for each row, and the
-    // rows need no order: each one goes into a map. The summaries are not workspace state.
-    let sql = "WITH compact AS MATERIALIZED (SELECT t.key AS kind FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') t WHERE b.workspace=$1 AND t.value->>'inbox'='true' AND t.value->>'role' IN ('group','document') AND COALESCE(t.value->>'source','false')<>'true') SELECT s.section,s.key,(CASE WHEN c.kind IS NOT NULL THEN COALESCE(s.compact,s.value) ELSE s.value END)::text,c.kind IS NOT NULL FROM joppa.state_entries s LEFT JOIN compact c ON s.section='objects' AND c.kind=s.kind WHERE s.workspace=$1 AND s.section<>'summaries'";
+    // Non-source object types load without body or description. Sources keep body in RAM
+    // because dependent contract hashes read source bodies. Summaries are not workspace state.
+    let sql = "WITH compact AS MATERIALIZED (SELECT t.key AS kind FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') t WHERE b.workspace=$1 AND COALESCE(t.value->>'source','false')<>'true') SELECT s.section,s.key,(CASE WHEN c.kind IS NOT NULL THEN COALESCE(s.compact,s.value) ELSE s.value END)::text,c.kind IS NOT NULL FROM joppa.state_entries s LEFT JOIN compact c ON s.section='objects' AND c.kind=s.kind WHERE s.workspace=$1 AND s.section<>'summaries'";
     let rows = client.query_raw(sql, [&workspace]).await?;
     futures_util::pin_mut!(rows);
     while let Some(row) = futures_util::TryStreamExt::try_next(&mut rows).await? {
@@ -133,6 +133,9 @@ pub(crate) async fn hydrate_objects(
     Ok(())
 }
 
+#[path = "store_state_hydrate.rs"]
+mod hydrate;
+
 pub(crate) async fn hydrate_command(
     client: &impl GenericClient,
     workspace: &str,
@@ -140,46 +143,23 @@ pub(crate) async fn hydrate_command(
     previous: &mut Workspace,
     command: &Value,
 ) -> Result<()> {
-    let mut addresses = vec![];
-    if command["op"] == "set_tree_schema" && reloads(state, command) {
-        addresses.extend(state.unloaded_objects.iter().cloned());
+    let mut addresses = hydrate::command_targets(state, command);
+    let mut with_parents = Vec::with_capacity(addresses.len() * 2);
+    for raw in addresses.drain(..) {
+        let resolved = crate::objects::resolve_address(state, &raw).to_owned();
+        if let Some(parent) = state
+            .objects
+            .get(&resolved)
+            .and_then(|o| o.current().parent.as_deref())
+        {
+            with_parents.push(crate::objects::resolve_address(state, parent).to_owned());
+        }
+        with_parents.push(resolved);
     }
-    if let (Some(kind), Some(id)) = (command["kind"].as_str(), command["id"].as_str()) {
-        addresses.push(format!("{kind}:{id}"));
+    if let Some(parent) = command["parent"].as_str() {
+        with_parents.push(crate::objects::resolve_address(state, parent).to_owned());
     }
-    if let Some(target) = command["target"].as_str() {
-        addresses.push(crate::objects::resolve_address(state, target).to_owned());
-    }
-    hydrate_objects(client, workspace, state, &addresses).await?;
-    hydrate_objects(client, workspace, previous, &addresses).await?;
+    hydrate_objects(client, workspace, state, &with_parents).await?;
+    hydrate_objects(client, workspace, previous, &with_parents).await?;
     Ok(())
-}
-
-/// True when a schema write needs the whole rows of the compact objects: before the body
-/// migration, or when the write changes whether the type of a compact object is compact. A
-/// compact type is an Inbox type of role group or document that is no source.
-fn reloads(state: &Workspace, command: &Value) -> bool {
-    if !state.body_migrated {
-        return true;
-    }
-    let types = crate::objects::schema(state).types;
-    let compact = |t: &Value| {
-        t["inbox"] == true
-            && ["group", "document"].contains(&t["role"].as_str().unwrap_or_default())
-            && t["source"] != true
-    };
-    let kinds: std::collections::BTreeSet<&str> = (state.unloaded_objects.iter())
-        .filter_map(|address| address.split_once(':').map(|(kind, _)| kind))
-        .collect();
-    kinds.into_iter().any(|kind| {
-        let old = types.get(kind).and_then(|t| serde_json::to_value(t).ok());
-        let next = match command.get("types") {
-            Some(all) => Some(&all[kind]),
-            None => command["put_types"].get(kind),
-        };
-        let removed = command["remove_types"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|k| k.as_str() == Some(kind)));
-        removed || next.is_some_and(|next| compact(&old.unwrap_or_default()) != compact(next))
-    })
 }

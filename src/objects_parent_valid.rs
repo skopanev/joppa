@@ -52,7 +52,20 @@ impl std::error::Error for RequiredField {}
 pub(crate) const TEXT_FIELDS: [&str; 4] = ["title", "body", "description", "contract"];
 
 pub(crate) fn validate_required_fields(t: &TreeType, data: &Value) -> Result<()> {
+    validate_required_fields_loaded(t, data, false)
+}
+
+/// Validate required and typed fields. When `unloaded` is true, `body` and `description` are
+/// absent from the compact in-memory copy and keep their stored values.
+pub(crate) fn validate_required_fields_loaded(
+    t: &TreeType,
+    data: &Value,
+    unloaded: bool,
+) -> Result<()> {
     for (field, rule) in &t.required_fields {
+        if unloaded && matches!(field.as_str(), "body" | "description") {
+            continue;
+        }
         let valid = match rule {
             RequiredFieldRule::Presence(_) => match data.get(field) {
                 None | Some(Value::Null) => false,

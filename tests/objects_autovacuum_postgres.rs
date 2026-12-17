@@ -20,5 +20,23 @@ async fn objects_vacuums_and_analyzes_after_2_percent_of_its_rows_change() -> Re
     ] {
         ensure!(options.split(',').any(|o| o == option), "{options}");
     }
+    for table in [
+        "joppa.search_documents",
+        "joppa.search_revisions",
+        "joppa.field_changes",
+    ] {
+        let sql =
+            "SELECT array_to_string(reloptions, ',') FROM pg_class WHERE oid=$1::text::regclass";
+        let options: String = conn.query_one(sql, &[&table]).await?.get(0);
+        for option in [
+            "autovacuum_vacuum_scale_factor=0.02",
+            "autovacuum_analyze_scale_factor=0.01",
+        ] {
+            ensure!(
+                options.split(',').any(|o| o == option),
+                "{table}: {options}"
+            );
+        }
+    }
     Ok(())
 }
