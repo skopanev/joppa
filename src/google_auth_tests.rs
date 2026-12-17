@@ -54,7 +54,7 @@ fn google_identity_requires_signature_audience_issuer_expiry_nonce_and_verified_
     let hmac = encode(
         &Header::new(Algorithm::HS256),
         &claims(),
-        &EncodingKey::from_secret(b"not-a-google-key"),
+        &EncodingKey::from_secret(b"not-a-google-key").unwrap(),
     )
     .unwrap();
     assert!(verify(&hmac, "joppa-test-client", "browser-nonce", &keys()).is_err());
