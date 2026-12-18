@@ -5,7 +5,7 @@
 //! daily catch-up also runs; a write that changes the schema or that meets a cycle of
 //! recomputed nodes runs the full rebuild.
 use super::projection::{
-    STATUS_PROJECTION_VERSION, base_row, child_counts, patch, stamp, store_rows,
+    STATUS_PROJECTION_VERSION, base_row, child_counts, patch, stamp, stamp_revisions, store_rows,
 };
 use super::tone_items::{PRIORITY, highest, label, rule_of};
 use super::*;
@@ -27,7 +27,7 @@ pub(in crate::store) async fn update(
     previous: &Workspace,
     (before, position): (u64, u64),
     reports: &[i64],
-    mut dirty: BTreeSet<String>,
+    dirty: BTreeSet<String>,
 ) -> Result<bool> {
     // Only a projection of this code version at the position before the write is a base.
     let stamped = client.query_one("SELECT (first_view->'status_projection'->>'version')::int,(first_view->'status_projection'->>'position')::bigint FROM joppa.board_cache WHERE workspace=$1", &[&workspace]).await?;
@@ -37,7 +37,9 @@ pub(in crate::store) async fn update(
         return Ok(false);
     }
     crate::probe::count(&crate::probe::DELTA);
-    if reports.is_empty() && walk::status_inputs_same(state, previous, &dirty) {
+    let mut active = walk::status_dirty(state, previous, &dirty);
+    if reports.is_empty() && active.is_empty() {
+        stamp_revisions(client, workspace, (state, previous), &dirty, &active).await?;
         stamp(client, workspace, position).await?;
         super::computed::update(client, workspace, state, previous, &dirty, &BTreeSet::new())
             .await?;
@@ -47,14 +49,17 @@ pub(in crate::store) async fn update(
     // A record of results changes the test nodes whose addresses it stores.
     for report in reports {
         for row in client.query("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND o.present AND o.address IN (SELECT address FROM joppa.test_results WHERE report_id=$2)", &[&workspace, report]).await? {
-            dirty.insert(row.get(0));
+            active.insert(row.get(0));
         }
     }
-    // The test status of a node reads its own tests and the test nodes below it.
-    let mut tested = dirty.clone();
-    for address in &dirty {
-        for w in [state, previous] {
-            tested.extend(parent(w, address));
+    // Only a test node (or a pre-migration node) changes the test_status of its parent.
+    let legacy = !state.test_nodes_migrated || !previous.test_nodes_migrated;
+    let mut tested = active.clone();
+    for address in &active {
+        if legacy || walk::is_test(state, previous, &types, address) {
+            for w in [state, previous] {
+                tested.extend(parent(w, address));
+            }
         }
     }
     tested.retain(|a| state.objects.contains_key(a));
@@ -70,6 +75,7 @@ pub(in crate::store) async fn update(
         .map(|a| json!({"address":a,"value":statuses.get(a)}))
         .collect();
     store_rows(client, workspace, "test_status", &rows).await?;
+    stamp_revisions(client, workspace, (state, previous), &dirty, &tested).await?;
     let reports_ms = started.elapsed().as_millis();
     let covered = tested.clone();
     let mut nodes = tested;
@@ -81,7 +87,7 @@ pub(in crate::store) async fn update(
             // A links target reads the tone of each linking node. Any target counts the
             // presence of a link in its label, which only a changed node changes.
             above.extend(link_targets(w, &address).into_iter().filter(|t| {
-                dirty.contains(&address)
+                active.contains(&address)
                     || w.objects
                         .get(t)
                         .is_some_and(|o| rule_of(&types, &o.kind) == "links")
@@ -108,13 +114,23 @@ pub(in crate::store) async fn update(
     let computed_ms = t_computed.elapsed().as_millis();
     let t_dims = std::time::Instant::now();
     let loaded = loaded.map(|l| (&covered, l));
-    super::dimensions::update(client, workspace, (state, previous), &dirty, &nodes, loaded).await?;
+    let dim_rows = rows.into_dims(&nodes);
+    super::dimensions::update(
+        client,
+        workspace,
+        (state, previous),
+        &active,
+        &nodes,
+        dim_rows,
+        loaded,
+    )
+    .await?;
     let dims_ms = t_dims.elapsed().as_millis();
     let total_ms = started.elapsed().as_millis();
     if total_ms >= 200 {
         eprintln!(
             "joppa: span delta workspace={workspace} dirty={} nodes={} reports_ms={reports_ms} rows_ms={rows_ms} rollup_ms={rollup_ms} computed_ms={computed_ms} dims_ms={dims_ms} total_ms={total_ms}",
-            dirty.len(),
+            active.len(),
             nodes.len(),
         );
     }
@@ -125,6 +141,7 @@ pub(in crate::store) async fn update(
 struct Rows {
     base: BTreeMap<String, Value>,
     stored: BTreeMap<String, (Value, Value)>,
+    dim_tones: BTreeMap<String, Value>,
     children: BTreeMap<String, Vec<String>>,
     linked: BTreeMap<String, BTreeSet<String>>,
 }
@@ -151,6 +168,7 @@ impl Rows {
         let mut out = Rows {
             base: BTreeMap::new(),
             stored: BTreeMap::new(),
+            dim_tones: BTreeMap::new(),
             children: BTreeMap::new(),
             linked: BTreeMap::new(),
         };
@@ -159,7 +177,7 @@ impl Rows {
         addrs.extend(sources.iter().map(String::as_str));
         addrs.sort_unstable();
         addrs.dedup();
-        let sql = "SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text FROM joppa.objects WHERE workspace=$1 AND address=ANY($2) UNION SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text FROM joppa.objects WHERE workspace=$1 AND parent=ANY($3)";
+        let sql = "SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text,dim_tones::text FROM joppa.objects WHERE workspace=$1 AND address=ANY($2) UNION SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text,dim_tones::text FROM joppa.objects WHERE workspace=$1 AND parent=ANY($3)";
         for r in client.query(sql, &[&workspace, &addrs, &keys]).await? {
             let item = base_row(&r);
             let address: String = r.get(0);
@@ -170,6 +188,7 @@ impl Rows {
             };
             if item["present"] == true {
                 present.insert(address.clone());
+                out.dim_tones.insert(address.clone(), parse(8));
                 if let Some(p) = item["parent"].as_str() {
                     out.children
                         .entry(resolve(p.to_owned()))

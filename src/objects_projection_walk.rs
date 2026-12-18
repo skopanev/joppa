@@ -4,6 +4,28 @@
 use super::*;
 
 impl Rows {
+    /// Extract the graph and stored dimension tones for `dimensions::update` without more SQL.
+    pub(super) fn into_dims(self, nodes: &BTreeSet<String>) -> super::super::dimensions::DimRows {
+        let kinds = nodes
+            .iter()
+            .filter_map(|a| {
+                let b = self.base.get(a).filter(|b| b["present"] == true)?;
+                Some((a.clone(), b["kind"].as_str()?.to_owned()))
+            })
+            .collect();
+        let children = self
+            .children
+            .into_iter()
+            .filter(|(k, _)| nodes.contains(k))
+            .collect();
+        super::super::dimensions::DimRows {
+            kinds,
+            children,
+            linked: self.linked,
+            stored: self.dim_tones,
+        }
+    }
+
     /// The counted nodes below a node of the `children` or `links` rule.
     fn below(&self, address: &str, rule: &str) -> Vec<String> {
         match rule {
@@ -134,49 +156,76 @@ pub(super) fn link_targets(w: &Workspace, address: &str) -> Vec<String> {
         .collect()
 }
 
-/// True when `state` and `previous` keep identical status, rollup, and dimension inputs on all
-/// `dirty` nodes so the stored `test_status`, `rollup`, `dims`, and `dim_tones` columns stay exact.
-pub(super) fn status_inputs_same(
+/// True when `address` is a test node in `state` or `previous`.
+pub(super) fn is_test(
+    state: &Workspace,
+    previous: &Workspace,
+    types: &Types,
+    address: &str,
+) -> bool {
+    [state, previous].iter().any(|w| {
+        w.objects.get(address).is_some_and(|o| {
+            types
+                .get(&o.kind)
+                .is_some_and(|t| t.role == crate::test_nodes::ROLE)
+        })
+    })
+}
+
+/// Subset of `dirty` whose status, rollup, or dimension inputs changed between `previous` and
+/// `state`. Empty means stored `test_status`, `rollup`, `dims`, and `dim_tones` stay exact.
+pub(super) fn status_dirty(
     state: &Workspace,
     previous: &Workspace,
     dirty: &BTreeSet<String>,
-) -> bool {
-    if !std::sync::Arc::ptr_eq(&state.criterion_boundaries, &previous.criterion_boundaries)
-        || !std::sync::Arc::ptr_eq(&state.former_test_titles, &previous.former_test_titles)
-        || state.object_aliases != previous.object_aliases
-    {
-        return false;
-    }
-    let files_same = |a: &str| {
-        state.notes.get(a).is_none_or(|n| n.attachments.is_empty())
-            && previous
-                .notes
-                .get(a)
-                .is_none_or(|o| o.attachments.is_empty())
-    };
+) -> BTreeSet<String> {
     let dims = crate::filter_dimensions::dimensions(state);
-    if dims != crate::filter_dimensions::dimensions(previous) {
-        return false;
+    // Manual check expiry passes the same state twice (`ptr::eq`) with due addresses in `dirty`.
+    if std::ptr::eq(state, previous)
+        || state.object_aliases != previous.object_aliases
+        || state.ac_tests != previous.ac_tests
+        || dims != crate::filter_dimensions::dimensions(previous)
+    {
+        return dirty.clone();
     }
-    dirty.iter().all(|address| {
-        files_same(address)
-            && match (state.objects.get(address), previous.objects.get(address)) {
+    let same_bounds =
+        std::sync::Arc::ptr_eq(&state.criterion_boundaries, &previous.criterion_boundaries);
+    let same_titles =
+        std::sync::Arc::ptr_eq(&state.former_test_titles, &previous.former_test_titles);
+    let files_same = |a: &str| {
+        let ann = crate::objects::annotation_address(state, a);
+        let prev = crate::objects::annotation_address(previous, a);
+        ann == prev
+            && match (state.notes.get(&ann), previous.notes.get(&prev)) {
+                (None, None) => true,
+                (Some(n), Some(o)) => {
+                    std::sync::Arc::ptr_eq(n, o) || n.attachments == o.attachments
+                }
+                (Some(n), None) | (None, Some(n)) => n.attachments.is_empty(),
+            }
+    };
+    let same = |a: &str| {
+        (same_bounds || state.criterion_boundaries.get(a) == previous.criterion_boundaries.get(a))
+            && (same_titles
+                || state.former_test_titles.get(a) == previous.former_test_titles.get(a))
+            && files_same(a)
+            && crate::objects::verification(state, a) == crate::objects::verification(previous, a)
+            && crate::filter_dimensions::effective_of(state, &dims, a)
+                == crate::filter_dimensions::effective_of(previous, &dims, a)
+            && match (state.objects.get(a), previous.objects.get(a)) {
                 (Some(new), Some(old)) if std::sync::Arc::ptr_eq(new, old) => true,
                 (Some(new), Some(old)) => {
                     let (n, o) = (new.current(), old.current());
                     new.kind == old.kind
                         && n.present == o.present
-                        && parent(state, address) == parent(previous, address)
+                        && parent(state, a) == parent(previous, a)
                         && n.data.get("title") == o.data.get("title")
                         && n.data.get("tests") == o.data.get("tests")
                         && n.data.get("status") == o.data.get("status")
-                        && link_targets(state, address) == link_targets(previous, address)
-                        && crate::objects::verification(state, address)
-                            == crate::objects::verification(previous, address)
-                        && crate::filter_dimensions::effective_of(state, &dims, address)
-                            == crate::filter_dimensions::effective_of(previous, &dims, address)
+                        && link_targets(state, a) == link_targets(previous, a)
                 }
                 _ => false,
             }
-    })
+    };
+    dirty.iter().filter(|a| !same(a)).cloned().collect()
 }

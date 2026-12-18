@@ -128,27 +128,26 @@ pub(crate) fn affected(
     if changed.is_empty() {
         return Ok(Some(changed));
     }
-    // Each object that points to a changed key by its parent or a depends_on edge changes
-    // too. One pass finds the objects that point to the changed keys, so a write of a leaf
-    // needs no index. After a pass that adds objects, an index of the targets reaches the
-    // rest of the tree.
+    // Each object that points to a changed key by its parent changes too. One pass finds direct
+    // children so a leaf write builds no index. A second pass builds the child index only when
+    // children exist.
     let scan = || {
         let now = state.objects.iter().map(|(k, o)| (state, k.as_str(), o));
         now.chain(gone.iter().map(|(k, o)| (previous, *k, *o)))
     };
     let mut added = vec![];
     for (w, key, o) in scan() {
-        if !changed.contains(key) && targets(w, o).iter().any(|t| changed.contains(t.as_ref())) {
+        if !changed.contains(key) && parent_of(w, o).is_some_and(|p| changed.contains(p)) {
             added.push(key);
         }
     }
     if added.is_empty() {
         return Ok(Some(changed));
     }
-    let mut incoming: BTreeMap<std::borrow::Cow<str>, Vec<&str>> = BTreeMap::new();
+    let mut incoming: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (w, key, o) in scan() {
-        for target in targets(w, o) {
-            incoming.entry(target).or_default().push(key);
+        if let Some(parent) = parent_of(w, o) {
+            incoming.entry(parent).or_default().push(key);
         }
     }
     while let Some(key) = added.pop() {
@@ -199,22 +198,8 @@ pub(crate) fn trim(value: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// The keys that an object points to by its parent and its depends_on edges, also the legacy
-/// list in data, by their current addresses.
-fn targets<'a>(w: &'a Workspace, o: &'a crate::objects::Object) -> Vec<std::borrow::Cow<'a, str>> {
-    let r = o.current();
-    let edges = r.parent.iter().chain(r.depends_on().map(|e| &e.to));
-    let mut out: Vec<std::borrow::Cow<str>> = edges
-        .map(|t| crate::objects::resolve_address(w, t).into())
-        .collect();
-    let legacy = r.data["depends_on"].as_array().into_iter().flatten();
-    for d in legacy.filter_map(|v| v.as_str()) {
-        let target = crate::objects::criterion_address(d);
-        out.push(
-            crate::objects::resolve_address(w, &target)
-                .to_owned()
-                .into(),
-        );
-    }
-    out
+/// The resolved parent address of an object.
+fn parent_of<'a>(w: &'a Workspace, o: &'a crate::objects::Object) -> Option<&'a str> {
+    let parent = o.current().parent.as_deref()?;
+    Some(crate::objects::resolve_address(w, parent))
 }

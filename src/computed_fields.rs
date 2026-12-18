@@ -23,7 +23,8 @@ mod graph;
 pub use graph::{Graph, Memo};
 
 /// The data of a read: the stored data without the computed fields, then their values.
-pub const DATA_SQL: &str = "(((o.document->'data')-ARRAY(SELECT jsonb_object_keys(o.computed)))||jsonb_strip_nulls(COALESCE(o.computed,'{}'::jsonb)))";
+/// Skip the JSONB rebuild when the row has no computed values.
+pub const DATA_SQL: &str = "(CASE WHEN o.computed IS NULL OR o.computed='{}'::jsonb THEN o.document->'data' ELSE (((o.document->'data')-ARRAY(SELECT jsonb_object_keys(o.computed)))||jsonb_strip_nulls(o.computed)) END)";
 
 /// The clause of the computed fields of the data filter envelope `data`, a SQL parameter.
 /// Each field matches the stored values or the data, so both GIN indexes find the

@@ -97,11 +97,11 @@ pub(super) async fn build(client: &impl GenericClient, workspace: &str) -> Resul
     let all = addresses.remove(ALL);
     let selected = (!all).then_some(&addresses);
     super::search::project(client, workspace, &state, position, selected).await?;
-    super::search_revisions::project(client, workspace, selected).await?;
+    super::search_revisions::project(client, workspace, selected, false).await?;
     // With every object, the revision rows of the named objects renew too, such as after a
     // redaction.
     if all && !addresses.is_empty() {
-        super::search_revisions::project(client, workspace, Some(&addresses)).await?;
+        super::search_revisions::project(client, workspace, Some(&addresses), true).await?;
     }
     Ok(true)
 }

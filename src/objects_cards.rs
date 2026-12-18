@@ -113,10 +113,16 @@ pub async fn read_cards(
         }
         false => "NULL::text",
     };
+    let snap = match needs.dependency {
+        true => {
+            "(SELECT b.position::text||':'||b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1)"
+        }
+        false => "NULL::text",
+    };
     let sql = format!(
         "SELECT o.address,o.kind,o.local_id,o.revision,{document}::text,o.signal::text,o.process::text,o.rollup::text,{tests},{kind},
             CASE WHEN $3 THEN (o.document->'data')::text END,COALESCE(o.computed,'{{}}'::jsonb)::text,
-            o.document->>'parent_hash',o.parent_hash_current,o.contract_hash,o.present
+            o.document->>'parent_hash',o.parent_hash_current,o.contract_hash,o.present,{snap}
         FROM unnest($2::text[]) WITH ORDINALITY k(asked,n)
         LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=k.asked
         LEFT JOIN joppa.objects o ON o.workspace=$1 AND o.address=COALESCE(a.target,k.asked)
@@ -171,8 +177,19 @@ pub async fn read_cards(
         types: &types,
     };
     facts::add(&conn, &workspace, actor, &mut items, known, needs).await?;
-    if needs.dependency {
-        let facts = crate::dependency_sql::facts(&*conn, &workspace, true).await?;
+    if needs.dependency && !items.is_empty() {
+        let snap = rows.first().and_then(|r| r.get::<_, Option<String>>(16));
+        let facts = match snap {
+            Some(snap) => {
+                crate::node_filter::memo::scoped_at(
+                    &workspace,
+                    snap,
+                    Box::pin(crate::dependency_sql::facts(&*conn, &workspace, true)),
+                )
+                .await?
+            }
+            None => crate::dependency_sql::facts(&*conn, &workspace, true).await?,
+        };
         facts.decorate(&mut items);
     }
     // A computed reference reads the computed values, so the data parts only after the facts.

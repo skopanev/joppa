@@ -94,7 +94,14 @@ async fn read(
     let snapshot = format!("{position}:{}", row.get::<_, String>(4));
     if let Some(key) = scope.address {
         let id = workspace.clone();
-        let mut object = read_one(&conn, workspace, public, position, prefix, scope, key).await?;
+        let mut object = crate::node_filter::memo::scoped_at(
+            &id,
+            snapshot,
+            Box::pin(read_one(
+                &conn, workspace, public, position, prefix, scope, key,
+            )),
+        )
+        .await?;
         // Links and child workspaces across workspaces: read now, with the access of the reader.
         if scope.revision.is_none() && !scope.history {
             crate::store::remote_status::decorate(&*conn, &id, actor, &mut object).await?;

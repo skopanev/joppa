@@ -6,7 +6,7 @@ use super::*;
 use std::collections::BTreeMap;
 #[path = "objects_projection_store.rs"]
 mod store_columns;
-pub(super) use store_columns::{store_column, store_rows};
+pub(super) use store_columns::{stamp_revisions, store_column, store_rows};
 
 /// The code version of the stored statuses and decorations. A change of the status rules or
 /// of the decoration helpers must raise it.

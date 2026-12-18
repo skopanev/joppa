@@ -11,7 +11,7 @@ use crate::filter_dimensions as dims;
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "objects_dimensions_delta.rs"]
 mod delta;
-pub(in crate::store) use delta::update;
+pub(in crate::store) use delta::{DimRows, update};
 
 /// Store the dimension values and the combination tones of each node of the workspace.
 pub(in crate::store) async fn project(

@@ -36,3 +36,40 @@ pub(in crate::store) async fn store_rows(
     }
     Ok(())
 }
+
+/// Update `tests_revision` and `tests_saved_by` in stored `test_status` for quietly saved nodes
+/// skipped by `status_dirty`, without reading `test_results`.
+pub(in crate::store) async fn stamp_revisions(
+    client: &impl GenericClient,
+    workspace: &str,
+    (state, previous): (&Workspace, &Workspace),
+    dirty: &std::collections::BTreeSet<String>,
+    tested: &std::collections::BTreeSet<String>,
+) -> Result<()> {
+    if !state.test_nodes_migrated && !state.test_rules_migrated {
+        return Ok(());
+    }
+    let rows: Vec<Value> = dirty
+        .iter()
+        .filter(|a| !tested.contains(*a))
+        .filter_map(|a| {
+            let new = state.objects.get(a)?;
+            let old = previous.objects.get(a);
+            if old.is_some_and(|o| std::sync::Arc::ptr_eq(new, o)) {
+                return None;
+            }
+            let r = new.current();
+            Some(json!({"address":a,"rev":r.revision,"actor":r.actor}))
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let sql = "UPDATE joppa.objects o SET test_status=o.test_status||jsonb_build_object('tests_revision',x.rev,'tests_saved_by',x.actor) FROM jsonb_to_recordset($2::text::jsonb) x(address text,rev int,actor text) WHERE o.workspace=$1 AND o.address=x.address AND o.test_status IS NOT NULL AND o.test_status->>'tests_revision' IS NOT NULL";
+    for part in rows.chunks(crate::store::stream::PART) {
+        client
+            .execute(sql, &[&workspace, &json!(part).to_string()])
+            .await?;
+    }
+    Ok(())
+}
