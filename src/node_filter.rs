@@ -26,30 +26,21 @@ pub use sql::{ASSIGNEE, Bound, Kept, Ranks, SUBTREE, TONE, bind, kept_by_sets};
 /// The node filters of one read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeFilter {
-    /// A node address or public item ID, or `*` for every level.
     pub parent: Option<String>,
-    /// Two or more parent addresses when `parent` is a list.
     pub parents: Option<Vec<String>>,
     pub depth: Option<i32>,
     pub kinds: Option<Vec<String>>,
     pub statuses: Option<Vec<String>>,
     pub owner: Option<String>,
     pub owners: Option<Vec<String>>,
-    /// A member ID or an agent alias; "" for the unassigned nodes.
     pub assignee: Option<String>,
     pub assignees: Option<Vec<String>>,
-    /// The JSON text of the containment filter.
     pub data: Option<String>,
-    /// The JSON text of a data object that a kept node does not contain.
     pub not_data: Option<String>,
-    /// True keeps the nodes with a present test node child, false the nodes without one.
     pub has_tests: Option<bool>,
-    /// Keeps the nodes with a comment that is not withdrawn and whose ID starts with this text.
     pub comment_prefix: Option<String>,
-    /// True keeps the blocked nodes, false the nodes that are not blocked.
     pub blocked: Option<bool>,
     pub sets: DataSets,
-    /// The last change of a field, the bounds of fields, and the fields without and with a value.
     pub changed: Option<Changed>,
     pub range: Option<Vec<Range>>,
     pub empty: Option<Vec<Vec<String>>>,
@@ -57,6 +48,8 @@ pub struct NodeFilter {
     pub children: children::Children,
     /// The filters of each tier, in order. A tier has no tiers.
     pub tiers: Option<Vec<NodeFilter>>,
+    /// Equal-rank OR branches inside one tier (node_filter_tiers.rs).
+    pub any_of: Option<Vec<NodeFilter>>,
 }
 
 /// The names of the filters, in the order of the reply rules.
@@ -75,6 +68,10 @@ impl NodeFilter {
         ensure!(
             a.get("ready").is_none_or(Value::is_null),
             crate::removed_ops::READY_FILTER
+        );
+        ensure!(
+            a.get("any_of").is_none_or(Value::is_null),
+            "any_of is valid only inside a tier"
         );
         let (parent, parents) = lists::parents(a)?;
         // A client with an older tool schema sends a number, a boolean or an object as text.
@@ -146,6 +143,7 @@ impl NodeFilter {
             filled: fields::paths(a, "filled")?,
             children: children::Children::parse(a)?,
             tiers: sql::tiers(a)?,
+            any_of: None,
         })
     }
 
@@ -197,6 +195,7 @@ impl NodeFilter {
             || self.filled.is_some()
             || !self.children.is_empty()
             || self.tiers.is_some()
+            || self.any_of.is_some()
     }
 
     /// True when `node_filter_keep` must run its secondary address query.

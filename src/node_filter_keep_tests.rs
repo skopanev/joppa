@@ -64,4 +64,32 @@ fn tiers_take_1_to_10_filter_objects_without_nested_tiers() {
         refused(json!({"tiers": [{"depth": 0}]})),
         "depth must be an integer from 1 to 100"
     );
+    // any_of works inside a tier and is refused outside tiers or nested.
+    let or_tier = NodeFilter::parse(&json!({
+        "tiers": [{"any_of": [{"status": "red"}, {"data": {"flag": true}}]}, {}]
+    }))
+    .unwrap();
+    let branches = or_tier.tiers.unwrap()[0].any_of.clone().unwrap();
+    assert_eq!(branches.len(), 2);
+    assert_eq!(branches[0].statuses, Some(vec!["red".to_owned()]));
+    assert_eq!(
+        refused(json!({"any_of": [{"status": "red"}]})),
+        "any_of is valid only inside a tier"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"any_of": []}]})),
+        "any_of takes 1 to 10 filter objects"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"any_of": vec![json!({}); 11]}]})),
+        "any_of takes 1 to 10 filter objects"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"any_of": [{"any_of": [{}]}]}]})),
+        "any_of cannot nest any_of"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"any_of": [{"tiers": [{}]}]}]})),
+        "tiers cannot nest tiers"
+    );
 }

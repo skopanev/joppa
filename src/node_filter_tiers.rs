@@ -12,10 +12,9 @@ use tokio_postgres::types::ToSql;
 /// The tier of each node, for the order of a list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranks {
-    /// The JSON object of the address and the tier of each node before the tier `rest`.
+    /// Address-to-tier JSON map for nodes before `rest`.
     pub json: String,
-    /// The tier of the other nodes: the first tier that keeps every node, else the number of
-    /// tiers.
+    /// Fallback tier: the first catch-all tier, else the tier count.
     pub rest: i32,
 }
 
@@ -64,19 +63,106 @@ pub fn tiers(a: &Value) -> Result<Option<Vec<NodeFilter>>> {
         Some(_) => bail!(COUNT),
     };
     ensure!((1..=10).contains(&items.len()), COUNT);
-    let tier = |item: &Value| {
-        ensure!(item.is_object(), "each tier must be a filter object");
-        ensure!(item.get("tiers").is_none(), "tiers cannot nest tiers");
-        NodeFilter::parse(item)
-    };
-    items.iter().map(tier).collect::<Result<_>>().map(Some)
+    items
+        .iter()
+        .map(parse_tier)
+        .collect::<Result<_>>()
+        .map(Some)
 }
 
 const COUNT: &str = "tiers takes 1 to 10 filter objects";
+const ANY_OF: &str = "any_of takes 1 to 10 filter objects";
 
-/// The nodes of `outer` that match a tier, and the tier of each node. The read finds the
-/// nodes of `outer` one time. Each tier then checks only the nodes that no earlier tier took:
-/// a tier of address sets in memory, any other tier by their addresses.
+fn parse_tier(item: &Value) -> Result<NodeFilter> {
+    let map = item
+        .as_object()
+        .context("each tier must be a filter object")?;
+    ensure!(map.get("tiers").is_none(), "tiers cannot nest tiers");
+    let Some(raw) = map.get("any_of").filter(|v| !v.is_null()) else {
+        return NodeFilter::parse(item);
+    };
+    let list = raw.as_array().context(ANY_OF)?;
+    ensure!((1..=10).contains(&list.len()), ANY_OF);
+    let mut branches = Vec::with_capacity(list.len());
+    for branch in list {
+        ensure!(
+            branch.is_object(),
+            "each any_of branch must be a filter object"
+        );
+        ensure!(branch.get("tiers").is_none(), "tiers cannot nest tiers");
+        ensure!(branch.get("any_of").is_none(), "any_of cannot nest any_of");
+        branches.push(NodeFilter::parse(branch)?);
+    }
+    let mut base = map.clone();
+    base.remove("any_of");
+    let mut filter = NodeFilter::parse(&Value::Object(base))?;
+    filter.any_of = Some(branches);
+    Ok(filter)
+}
+
+async fn match_one(
+    client: &impl GenericClient,
+    workspace: &str,
+    filter: &NodeFilter,
+    archived: bool,
+    outer: &Bound,
+    candidates: &BTreeSet<String>,
+) -> Result<Option<Vec<String>>> {
+    if filter == &NodeFilter::default() {
+        return Ok(None);
+    }
+    let mut bound =
+        plain_within(client, workspace, filter, false, archived, Some(candidates)).await?;
+    if bound.keeps_all() {
+        return Ok(None);
+    }
+    let mut matched = taken(&bound, candidates);
+    if !set_only(&bound, outer) && !matched.is_empty() {
+        let present = if archived { "TRUE" } else { "o.present" };
+        bound.descendants = Some(matched);
+        bound.exclude = false;
+        matched = addresses(client, workspace, present, &bound).await?;
+    }
+    Ok(Some(matched))
+}
+
+async fn match_tier(
+    client: &impl GenericClient,
+    workspace: &str,
+    tier: &NodeFilter,
+    archived: bool,
+    outer: &Bound,
+    remaining: &BTreeSet<String>,
+) -> Result<Option<Vec<String>>> {
+    let Some(branches) = &tier.any_of else {
+        return match_one(client, workspace, tier, archived, outer, remaining).await;
+    };
+    let mut base = tier.clone();
+    base.any_of = None;
+    let narrowed = match_one(client, workspace, &base, archived, outer, remaining).await?;
+    let all_in_scope = narrowed.is_none();
+    let mut unchecked: BTreeSet<String> = narrowed
+        .map(|hits| hits.into_iter().collect())
+        .unwrap_or_else(|| remaining.clone());
+    let mut union = Vec::new();
+    for branch in branches {
+        if unchecked.is_empty() {
+            break;
+        }
+        match match_one(client, workspace, branch, archived, outer, &unchecked).await? {
+            None if all_in_scope => return Ok(None),
+            None => {
+                union.extend(unchecked);
+                return Ok(Some(union));
+            }
+            Some(hits) => union.extend(hits.into_iter().filter(|a| unchecked.remove(a))),
+        }
+    }
+    Ok((!all_in_scope || !unchecked.is_empty()).then_some(union))
+}
+
+/// The nodes of `outer` that match a tier, and the tier of each node. Each tier checks only
+/// remaining nodes, and a tier with `any_of` assigns one shared rank to its branch union.
 pub(super) async fn rank(
     client: &impl GenericClient,
     workspace: &str,
@@ -89,37 +175,24 @@ pub(super) async fn rank(
     let mut remaining: BTreeSet<String> = all.iter().cloned().collect();
     let mut ranks: BTreeMap<String, usize> = BTreeMap::new();
     let mut rest = None;
-    let empty_filter = NodeFilter::default();
     for (i, tier) in tiers.iter().enumerate() {
         if remaining.is_empty() {
             break;
         }
-        if tier == &empty_filter {
-            rest = Some(i);
-            break;
-        }
-        let mut bound =
-            plain_within(client, workspace, tier, false, archived, Some(&remaining)).await?;
-        // A tier that keeps every node ends the tiers.
-        if bound.keeps_all() {
-            rest = Some(i);
-            break;
-        }
-        let mut matched = taken(&bound, &remaining);
-        if !set_only(&bound, outer) && !matched.is_empty() {
-            bound.descendants = Some(matched);
-            bound.exclude = false;
-            matched = addresses(client, workspace, present, &bound).await?;
-        }
-        for address in matched {
-            remaining.remove(&address);
-            ranks.insert(address, i);
+        match match_tier(client, workspace, tier, archived, outer, &remaining).await? {
+            None => {
+                rest = Some(i);
+                break;
+            }
+            Some(matched) => {
+                for address in matched {
+                    remaining.remove(&address);
+                    ranks.insert(address, i);
+                }
+            }
         }
     }
-    let kept = match rest {
-        Some(_) => all,
-        None => ranks.keys().cloned().collect(),
-    };
+    let kept = rest.map_or_else(|| ranks.keys().cloned().collect(), |_| all);
     let json = serde_json::to_string(&ranks)?;
     let rest = rest.unwrap_or(tiers.len()) as i32;
     Ok((kept, Ranks { json, rest }))
@@ -145,11 +218,8 @@ async fn addresses(
 /// The nodes of `remaining` that the address set of `bound` keeps.
 fn taken(bound: &Bound, remaining: &BTreeSet<String>) -> Vec<String> {
     let own: Option<HashSet<&String>> = bound.descendants.as_ref().map(|d| d.iter().collect());
-    let keeps = |a: &String| {
-        own.as_ref()
-            .is_none_or(|set| set.contains(a) != bound.exclude)
-    };
-    remaining.iter().filter(|a| keeps(a)).cloned().collect()
+    let keeps = |a: &&String| own.as_ref().is_none_or(|s| s.contains(*a) != bound.exclude);
+    remaining.iter().filter(keeps).cloned().collect()
 }
 
 /// True when the clause of `bound` keeps only its address set, so a tier needs no SQL. A

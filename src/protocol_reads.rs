@@ -52,6 +52,14 @@ pub(super) async fn with_addresses(
             if let Some(val) = tier.get_mut("parent") {
                 super::workspace::resolve_value(pool, workspace, actor, "parent", val).await?;
             }
+            if let Some(branches) = tier.get_mut("any_of").and_then(Value::as_array_mut) {
+                for branch in branches {
+                    if let Some(val) = branch.get_mut("parent") {
+                        super::workspace::resolve_value(pool, workspace, actor, "parent", val)
+                            .await?;
+                    }
+                }
+            }
         }
     }
     Ok(a)
