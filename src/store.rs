@@ -167,6 +167,8 @@ pub mod search_pending;
 pub mod search_query;
 #[path = "search_revisions.rs"]
 mod search_revisions;
+#[path = "search_text.rs"]
+pub mod search_text;
 #[path = "workspace_prefix.rs"]
 pub mod workspace_prefix;
 

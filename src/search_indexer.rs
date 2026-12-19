@@ -30,12 +30,9 @@ pub fn wake() {
 
 pub async fn run(pool: Pool, embedder: Embedder) {
     let notify = WAKE.get_or_init(|| Arc::new(Notify::new())).clone();
-    let mut retry =
-        tokio::time::interval_at(tokio::time::Instant::now() + RETRY_EVERY, RETRY_EVERY);
-    let mut reconcile_tick = tokio::time::interval_at(
-        tokio::time::Instant::now() + RECONCILE_EVERY,
-        RECONCILE_EVERY,
-    );
+    let now = tokio::time::Instant::now();
+    let mut retry = tokio::time::interval_at(now + RETRY_EVERY, RETRY_EVERY);
+    let mut reconcile_tick = tokio::time::interval_at(now + RECONCILE_EVERY, RECONCILE_EVERY);
     let mut full = true;
     loop {
         if full {
@@ -121,7 +118,7 @@ async fn pending(pool: &Pool) -> Result<Vec<Row>> {
     for sql in REUSE {
         conn.execute(sql, &[&PROFILE]).await?;
     }
-    let rows = conn.query("SELECT 'search_documents',workspace,kind||':'||local_id,0,title,content,content_hash FROM joppa.search_documents WHERE (embedding IS NULL OR embedding_profile IS DISTINCT FROM $1) AND attempts<$2
+    let rows = conn.query("SELECT 'search_documents',workspace,kind||':'||local_id,0,title,COALESCE(embed_content,content),content_hash FROM joppa.search_documents WHERE (embedding IS NULL OR embedding_profile IS DISTINCT FROM $1) AND attempts<$2
         UNION ALL SELECT 'search_revisions',workspace,address,revision,title,content,content_hash FROM joppa.search_revisions WHERE (embedding IS NULL OR embedding_profile IS DISTINCT FROM $1) AND attempts<$2
         ORDER BY 1,2,3,4 LIMIT $3", &[&PROFILE, &MAX_ATTEMPTS, &((BATCH * INDEXER_CONCURRENCY) as i64)]).await?;
     // The connection goes back to the pool before any provider request.
@@ -155,8 +152,7 @@ pub async fn pass(pool: &Pool, embedder: &Embedder) -> Result<usize> {
         let (pool, embedder, chunk) = (pool.clone(), embedder.clone(), chunk.to_vec());
         set.spawn(async move { batch(&pool, &embedder, &chunk).await });
     }
-    let mut done = 0;
-    let mut failure = None;
+    let (mut done, mut failure) = (0, None);
     while let Some(result) = set.join_next().await {
         match result? {
             Ok(n) => done += n,
@@ -169,16 +165,20 @@ pub async fn pass(pool: &Pool, embedder: &Embedder) -> Result<usize> {
     }
 }
 
-/// Embed one batch. When the provider answers the batch with an error status, embed each
-/// text alone, so that only the refused text gets an attempt and the other texts get their
-/// vectors. A transport error stops the pass: the provider is not reachable.
 async fn batch(pool: &Pool, embedder: &Embedder, rows: &[Row]) -> Result<usize> {
-    let inputs = rows.iter().map(|r| r.input.clone()).collect::<Vec<_>>();
+    let mut inputs: Vec<String> = Vec::new();
+    let mut by_hash = std::collections::HashMap::<&str, usize>::new();
+    for row in rows {
+        by_hash.entry(row.hash.as_str()).or_insert_with(|| {
+            inputs.push(row.input.clone());
+            inputs.len() - 1
+        });
+    }
     match embedder.embed(&inputs).await {
         Ok(vectors) => {
             let mut done = 0;
-            for (row, vector) in rows.iter().zip(vectors) {
-                done += save(pool, row, &vector).await?;
+            for row in rows {
+                done += save(pool, row, &vectors[by_hash[row.hash.as_str()]]).await?;
             }
             Ok(done)
         }
@@ -216,17 +216,16 @@ fn answered(error: &anyhow::Error) -> bool {
     error.downcast_ref::<InputFault>().is_some() || error.downcast_ref::<ProviderStatus>().is_some()
 }
 
-fn target(row: &Row) -> (String, &'static str) {
-    if row.table == "search_documents" {
-        (
-            "workspace=$1 AND kind=split_part($2,':',1) AND local_id=substr($2,strpos($2,':')+1) AND content_hash=$3 AND $4::int=0 AND NOT EXISTS(SELECT 1 FROM joppa.search_pending p WHERE p.workspace=$1 AND p.address IN ('*',$2))".into(),
+fn target(row: &Row) -> (&'static str, &'static str) {
+    match row.table {
+        "search_documents" => (
+            "workspace=$1 AND kind=split_part($2,':',1) AND local_id=substr($2,strpos($2,':')+1) AND content_hash=$3 AND $4::int=0 AND NOT EXISTS(SELECT 1 FROM joppa.search_pending p WHERE p.workspace=$1 AND p.address IN ('*',$2))",
             "search_documents",
-        )
-    } else {
-        (
-            "workspace=$1 AND address=$2 AND content_hash=$3 AND revision=$4".into(),
+        ),
+        _ => (
+            "workspace=$1 AND address=$2 AND content_hash=$3 AND revision=$4",
             "search_revisions",
-        )
+        ),
     }
 }
 

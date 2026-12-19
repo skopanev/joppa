@@ -127,6 +127,7 @@ async fn migrate_once(pool: &Pool) -> Result<()> {
         include_str!("../migrations/087_objects_autovacuum.sql"),
         include_str!("../migrations/088_hot_tables_autovacuum.sql"),
         include_str!("../migrations/089_slow_query_indexes.sql"),
+        include_str!("../migrations/090_embedding_diet.sql"),
     ] {
         tx.batch_execute(sql).await?;
     }

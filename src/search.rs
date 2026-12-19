@@ -10,6 +10,7 @@ struct Document {
     revision: Option<i32>,
     title: String,
     content: String,
+    embed_content: String,
     content_hash: String,
 }
 pub(super) fn embedding_input(title: &str, content: &str) -> String {
@@ -22,9 +23,11 @@ fn document(
     revision: Option<u32>,
     title: &str,
     content: String,
+    embed_content: String,
 ) -> Document {
     let content: String = content.chars().take(60_000).collect();
-    let content_hash = crate::digest_hex::sha256_hex(embedding_input(title, &content));
+    let embed_content: String = embed_content.chars().take(60_000).collect();
+    let content_hash = crate::digest_hex::sha256_hex(embedding_input(title, &embed_content));
     Document {
         kind: kind.into(),
         local_id: id.into(),
@@ -32,6 +35,7 @@ fn document(
         revision: revision.map(|n| n as i32),
         title: title.into(),
         content,
+        embed_content,
         content_hash,
     }
 }
@@ -62,15 +66,15 @@ pub(super) async fn project(
         }
         let payload = serde_json::to_string(&documents)?;
         drop(documents);
-        client.execute("INSERT INTO joppa.search_documents(workspace,kind,local_id,req,revision,title,content,content_hash)
-      SELECT $1,x.kind,x.local_id,x.req,x.revision,x.title,x.content,x.content_hash FROM jsonb_to_recordset($2::text::jsonb)
-      AS x(kind text,local_id text,req text,revision int,title text,content text,content_hash text)
-      ON CONFLICT(workspace,kind,local_id) DO UPDATE SET req=EXCLUDED.req,revision=EXCLUDED.revision,title=EXCLUDED.title,content=EXCLUDED.content,content_hash=EXCLUDED.content_hash,
+        client.execute("INSERT INTO joppa.search_documents(workspace,kind,local_id,req,revision,title,content,embed_content,content_hash)
+      SELECT $1,x.kind,x.local_id,x.req,x.revision,x.title,x.content,x.embed_content,x.content_hash FROM jsonb_to_recordset($2::text::jsonb)
+      AS x(kind text,local_id text,req text,revision int,title text,content text,embed_content text,content_hash text)
+      ON CONFLICT(workspace,kind,local_id) DO UPDATE SET req=EXCLUDED.req,revision=EXCLUDED.revision,title=EXCLUDED.title,content=EXCLUDED.content,embed_content=EXCLUDED.embed_content,content_hash=EXCLUDED.content_hash,
         embedding=CASE WHEN search_documents.content_hash=EXCLUDED.content_hash THEN search_documents.embedding ELSE NULL END,
         embedding_profile=CASE WHEN search_documents.content_hash=EXCLUDED.content_hash THEN search_documents.embedding_profile ELSE NULL END,
         attempts=CASE WHEN search_documents.content_hash=EXCLUDED.content_hash THEN search_documents.attempts ELSE 0 END,
         last_error=CASE WHEN search_documents.content_hash=EXCLUDED.content_hash THEN search_documents.last_error ELSE NULL END
-      WHERE (search_documents.req,search_documents.revision,search_documents.title,search_documents.content) IS DISTINCT FROM (EXCLUDED.req,EXCLUDED.revision,EXCLUDED.title,EXCLUDED.content)", &[&workspace,&payload]).await?;
+      WHERE (search_documents.req,search_documents.revision,search_documents.title,search_documents.content,search_documents.embed_content,search_documents.content_hash) IS DISTINCT FROM (EXCLUDED.req,EXCLUDED.revision,EXCLUDED.title,EXCLUDED.content,EXCLUDED.embed_content,EXCLUDED.content_hash)", &[&workspace,&payload]).await?;
     }
     // The kept rows are (kind, local_id) pairs, so the delete reads the primary key.
     let kept = "NOT EXISTS(SELECT 1 FROM unnest($2::text[],$3::text[]) AS x(kind,local_id) WHERE x.kind=d.kind AND x.local_id=d.local_id)";
@@ -130,64 +134,20 @@ async fn documents(
         .filter_map(|key| state.objects.get_key_value(*key))
         .filter(|(_, o)| o.current().present)
     {
-        let mut context = vec![];
-        let mut current = Some(key.as_str());
-        let mut seen = std::collections::BTreeSet::new();
-        let mut archived = false;
-        while let Some(address) = current {
-            if !seen.insert(address) {
-                archived = true;
-                break;
-            }
-            let Some(ancestor) = state.objects.get(address) else {
-                break;
-            };
-            let r = ancestor.current();
-            if r.data["archived"] == true {
-                archived = true;
-                break;
-            }
-            let title = configured
-                .types
-                .get(&ancestor.kind)
-                .map_or(ancestor.kind.as_str(), |t| t.title.as_str());
-            let mut searchable = r.data.clone();
-            if searchable["archived"].is_boolean() {
-                searchable.as_object_mut().unwrap().remove("archived");
-            }
-            context.push(format!("{title}: {}", serde_json::to_string(&searchable)?));
-            current = r.parent.as_deref();
-        }
-        if archived {
-            continue;
-        }
-        context.reverse();
         let process = crate::objects::verification_context(state, key);
-        if let Some((req, r)) = process {
-            for comment in state.requirements[req]
-                .comments
-                .values()
-                .filter(|c| c.revision == r.number)
-            {
-                context.push(format!(
-                    "{}{}: {}",
-                    if comment.withdrawn { "Withdrawn " } else { "" },
-                    comment.kind,
-                    comment.text
-                ));
-            }
-        }
-        let annotation = crate::objects::annotation_address(state, key);
-        if let Some(notes) = state.notes.get(&annotation) {
-            context.push(serde_json::to_string(notes)?);
-        }
+        let Some((content, embed_content)) =
+            super::search_text::document_parts(state, &configured, key, process)
+        else {
+            continue;
+        };
         documents.push(document(
             &obj.kind,
             &obj.id,
             process.map(|(req, _)| req),
             Some(process.map_or(obj.current().revision, |(_, r)| r.number)),
             obj.current().data["title"].as_str().unwrap_or(&obj.id),
-            context.join("\n"),
+            content,
+            embed_content,
         ));
     }
     Ok(documents)
