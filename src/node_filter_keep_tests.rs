@@ -92,4 +92,44 @@ fn tiers_take_1_to_10_filter_objects_without_nested_tiers() {
         refused(json!({"tiers": [{"any_of": [{"tiers": [{}]}]}]})),
         "tiers cannot nest tiers"
     );
+    assert_eq!(
+        refused(json!({"tiers": [{"any_of": [{"all_of": [{}]}]}]})),
+        "all_of cannot nest inside any_of"
+    );
+    // all_of combines AND clauses (each may hold any_of) inside one tier.
+    let cnf_tier = NodeFilter::parse(&json!({
+        "tiers": [{"all_of": [
+            {"any_of": [{"status": "red"}, {"data": {"flag": true}}]},
+            {"any_of": [{"filled": ["note"]}, {"range": {"retries": {"gt": 0}}}]}
+        ]}, {}]
+    }))
+    .unwrap();
+    let clauses = cnf_tier.tiers.unwrap()[0].all_of.clone().unwrap();
+    assert_eq!(clauses.len(), 2);
+    assert_eq!(clauses[0].any_of.as_ref().unwrap().len(), 2);
+    assert_eq!(clauses[1].any_of.as_ref().unwrap().len(), 2);
+    assert_eq!(
+        refused(json!({"all_of": [{"status": "red"}]})),
+        "all_of is valid only inside a tier"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"all_of": []}]})),
+        "all_of takes 1 to 10 filter objects"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"all_of": vec![json!({}); 11]}]})),
+        "all_of takes 1 to 10 filter objects"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"all_of": [{"all_of": [{}]}]}]})),
+        "all_of cannot nest all_of"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"all_of": [{"tiers": [{}]}]}]})),
+        "tiers cannot nest tiers"
+    );
+    assert_eq!(
+        refused(json!({"tiers": [{"all_of": [{}], "any_of": [{}]}]})),
+        "a tier cannot combine all_of and any_of"
+    );
 }

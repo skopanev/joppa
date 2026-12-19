@@ -46,10 +46,12 @@ pub struct NodeFilter {
     pub empty: Option<Vec<Vec<String>>>,
     pub filled: Option<Vec<Vec<String>>>,
     pub children: children::Children,
-    /// The filters of each tier, in order. A tier has no tiers.
+    /// The filters of each tier, in order.
     pub tiers: Option<Vec<NodeFilter>>,
-    /// Equal-rank OR branches inside one tier (node_filter_tiers.rs).
+    /// Equal-rank OR branches inside one tier.
     pub any_of: Option<Vec<NodeFilter>>,
+    /// AND clauses (each may hold `any_of`) inside one tier.
+    pub all_of: Option<Vec<NodeFilter>>,
 }
 
 /// The names of the filters, in the order of the reply rules.
@@ -69,10 +71,12 @@ impl NodeFilter {
             a.get("ready").is_none_or(Value::is_null),
             crate::removed_ops::READY_FILTER
         );
-        ensure!(
-            a.get("any_of").is_none_or(Value::is_null),
-            "any_of is valid only inside a tier"
-        );
+        for key in ["any_of", "all_of"] {
+            ensure!(
+                a.get(key).is_none_or(Value::is_null),
+                "{key} is valid only inside a tier"
+            );
+        }
         let (parent, parents) = lists::parents(a)?;
         // A client with an older tool schema sends a number, a boolean or an object as text.
         let depth = match a.get("depth") {
@@ -86,9 +90,9 @@ impl NodeFilter {
         };
         let has_parent = parent.as_deref().is_some_and(|p| p != "*") || parents.is_some();
         let depth = depth.or_else(|| has_parent.then_some(1));
-        // A read filter takes the older tone as blue.
         let statuses = list(a, "status")?.map(|tones| {
-            (tones.iter())
+            tones
+                .iter()
                 .map(|t| crate::status_colors::filter_tone(t).to_owned())
                 .collect::<Vec<_>>()
         });
@@ -144,6 +148,7 @@ impl NodeFilter {
             children: children::Children::parse(a)?,
             tiers: sql::tiers(a)?,
             any_of: None,
+            all_of: None,
         })
     }
 
@@ -178,24 +183,21 @@ impl NodeFilter {
 
     /// True when a filter other than `parent: "*"` is present.
     pub fn narrows(&self) -> bool {
+        let core = self.parents.is_some() || self.depth.is_some() || self.kinds.is_some();
+        let meta = self.statuses.is_some() || self.owner.is_some() || self.assignee.is_some();
+        let fields = self.changed.is_some() || self.range.is_some() || self.empty.is_some();
+        let group = self.tiers.is_some() || self.any_of.is_some() || self.all_of.is_some();
         self.parent.as_deref().is_some_and(|p| p != "*")
-            || self.parents.is_some()
-            || self.depth.is_some()
-            || self.kinds.is_some()
-            || self.statuses.is_some()
-            || self.owner.is_some()
-            || self.assignee.is_some()
+            || core
+            || meta
             || self.data.is_some()
             || self.keeps()
             || self.blocked.is_some()
             || self.sets.is_set()
-            || self.changed.is_some()
-            || self.range.is_some()
-            || self.empty.is_some()
+            || fields
             || self.filled.is_some()
             || !self.children.is_empty()
-            || self.tiers.is_some()
-            || self.any_of.is_some()
+            || group
     }
 
     /// True when `node_filter_keep` must run its secondary address query.
@@ -207,22 +209,22 @@ impl NodeFilter {
             || self.assignees.is_some()
     }
 
-    /// True when `status` names the tone of archived nodes: a list read then also keeps the
-    /// current archived nodes, and the walk below `parent` also passes archived nodes.
+    /// True when `status` names the tone of archived nodes.
     pub fn archived(&self) -> bool {
-        let tone = crate::status_colors::ARCHIVED_TONE;
-        self.statuses.iter().flatten().any(|s| s == tone)
+        self.statuses
+            .iter()
+            .flatten()
+            .any(|s| s == crate::status_colors::ARCHIVED_TONE)
     }
 
     /// The type of the read when it names exactly one.
     pub fn one_kind(&self) -> Option<&str> {
-        match self.kinds.as_deref() {
-            Some([kind]) => Some(kind),
+        self.kinds.as_deref().and_then(|k| match k {
+            [kind] => Some(kind.as_str()),
             _ => None,
-        }
+        })
     }
 
-    /// The filters of a parent and a type, as an internal read gives them.
     pub fn of(parent: Option<&str>, kind: Option<&str>) -> Self {
         Self {
             parent: parent.map(str::to_owned),
@@ -231,13 +233,11 @@ impl NodeFilter {
         }
     }
 
-    /// Keep only nodes of this type.
     pub fn kind(mut self, kind: &str) -> Self {
         self.kinds = Some(vec![kind.to_owned()]);
         self
     }
 
-    /// Keep only the descendants of this node, or every level with `*`.
     pub fn parent(mut self, parent: &str) -> Self {
         self.parent = Some(parent.to_owned());
         self

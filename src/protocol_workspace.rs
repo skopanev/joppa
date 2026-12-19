@@ -62,6 +62,12 @@ pub(super) fn collect_item_ids(a: &Value, keys: &[&str]) -> Vec<String> {
             for branch in tier["any_of"].as_array().into_iter().flatten() {
                 push(&branch["parent"], &mut ids);
             }
+            for clause in tier["all_of"].as_array().into_iter().flatten() {
+                push(&clause["parent"], &mut ids);
+                for branch in clause["any_of"].as_array().into_iter().flatten() {
+                    push(&branch["parent"], &mut ids);
+                }
+            }
         }
     }
     ids

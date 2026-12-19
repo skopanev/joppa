@@ -49,20 +49,29 @@ pub(super) async fn with_addresses(
         && let Some(tiers) = a.get_mut("tiers").and_then(Value::as_array_mut)
     {
         for tier in tiers {
-            if let Some(val) = tier.get_mut("parent") {
-                super::workspace::resolve_value(pool, workspace, actor, "parent", val).await?;
-            }
-            if let Some(branches) = tier.get_mut("any_of").and_then(Value::as_array_mut) {
-                for branch in branches {
-                    if let Some(val) = branch.get_mut("parent") {
-                        super::workspace::resolve_value(pool, workspace, actor, "parent", val)
-                            .await?;
-                    }
-                }
-            }
+            resolve_tier_parents(pool, workspace, actor, tier).await?;
         }
     }
     Ok(a)
+}
+
+async fn resolve_tier_parents(
+    pool: &Pool,
+    workspace: &str,
+    actor: &str,
+    node: &mut Value,
+) -> anyhow::Result<()> {
+    if let Some(val) = node.get_mut("parent") {
+        super::workspace::resolve_value(pool, workspace, actor, "parent", val).await?;
+    }
+    for key in ["any_of", "all_of"] {
+        if let Some(items) = node.get_mut(key).and_then(Value::as_array_mut) {
+            for item in items {
+                Box::pin(resolve_tier_parents(pool, workspace, actor, item)).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn number(a: &Value, key: &str) -> anyhow::Result<Option<u64>> {

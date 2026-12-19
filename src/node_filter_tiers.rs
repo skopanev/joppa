@@ -3,11 +3,14 @@
 //! first tier first, then the nodes of the next tier, and so on. A tier reads every level
 //! when it names no parent, so `{}` keeps every node as the last fallback.
 use super::{Bound, NodeFilter, plain, plain_within};
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::Value;
+use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
+
+#[path = "node_filter_tiers_parse.rs"]
+mod parse;
+pub use parse::tiers;
 
 /// The tier of each node, for the order of a list.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,56 +53,6 @@ pub async fn bind(
     .await
 }
 
-/// The tiers of MCP arguments, or of the JSON text of an HTTP query.
-pub fn tiers(a: &Value) -> Result<Option<Vec<NodeFilter>>> {
-    let parsed: Value;
-    let items = match a.get("tiers") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::Array(items)) => items,
-        Some(Value::String(s)) if s.trim_start().starts_with('[') => {
-            parsed = serde_json::from_str(s).unwrap_or_default();
-            parsed.as_array().context(COUNT)?
-        }
-        Some(_) => bail!(COUNT),
-    };
-    ensure!((1..=10).contains(&items.len()), COUNT);
-    items
-        .iter()
-        .map(parse_tier)
-        .collect::<Result<_>>()
-        .map(Some)
-}
-
-const COUNT: &str = "tiers takes 1 to 10 filter objects";
-const ANY_OF: &str = "any_of takes 1 to 10 filter objects";
-
-fn parse_tier(item: &Value) -> Result<NodeFilter> {
-    let map = item
-        .as_object()
-        .context("each tier must be a filter object")?;
-    ensure!(map.get("tiers").is_none(), "tiers cannot nest tiers");
-    let Some(raw) = map.get("any_of").filter(|v| !v.is_null()) else {
-        return NodeFilter::parse(item);
-    };
-    let list = raw.as_array().context(ANY_OF)?;
-    ensure!((1..=10).contains(&list.len()), ANY_OF);
-    let mut branches = Vec::with_capacity(list.len());
-    for branch in list {
-        ensure!(
-            branch.is_object(),
-            "each any_of branch must be a filter object"
-        );
-        ensure!(branch.get("tiers").is_none(), "tiers cannot nest tiers");
-        ensure!(branch.get("any_of").is_none(), "any_of cannot nest any_of");
-        branches.push(NodeFilter::parse(branch)?);
-    }
-    let mut base = map.clone();
-    base.remove("any_of");
-    let mut filter = NodeFilter::parse(&Value::Object(base))?;
-    filter.any_of = Some(branches);
-    Ok(filter)
-}
-
 async fn match_one(
     client: &impl GenericClient,
     workspace: &str,
@@ -126,7 +79,7 @@ async fn match_one(
     Ok(Some(matched))
 }
 
-async fn match_tier(
+async fn match_any_of(
     client: &impl GenericClient,
     workspace: &str,
     tier: &NodeFilter,
@@ -159,6 +112,37 @@ async fn match_tier(
         }
     }
     Ok((!all_in_scope || !unchecked.is_empty()).then_some(union))
+}
+
+async fn match_tier(
+    client: &impl GenericClient,
+    workspace: &str,
+    tier: &NodeFilter,
+    archived: bool,
+    outer: &Bound,
+    remaining: &BTreeSet<String>,
+) -> Result<Option<Vec<String>>> {
+    let Some(clauses) = &tier.all_of else {
+        return match_any_of(client, workspace, tier, archived, outer, remaining).await;
+    };
+    let mut base = tier.clone();
+    base.all_of = None;
+    let mut scope: Option<BTreeSet<String>> =
+        match_one(client, workspace, &base, archived, outer, remaining)
+            .await?
+            .map(|hits| hits.into_iter().collect());
+    for clause in clauses {
+        let current = scope.as_ref().unwrap_or(remaining);
+        if current.is_empty() {
+            return Ok(Some(vec![]));
+        }
+        if let Some(hits) =
+            match_any_of(client, workspace, clause, archived, outer, current).await?
+        {
+            scope = Some(hits.into_iter().collect());
+        }
+    }
+    Ok(scope.map(|set| set.into_iter().collect()))
 }
 
 /// The nodes of `outer` that match a tier, and the tier of each node. Each tier checks only
