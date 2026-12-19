@@ -11,7 +11,7 @@ use serde_json::json;
 
 const INDEXER: &str = include_str!("../src/search_indexer.rs");
 const MIGRATION: &str = include_str!("../migrations/059_search_and_reference_indexes.sql");
-const TABLES: [&str; 2] = ["search_documents", "search_revisions"];
+const TABLES: [&str; 1] = ["search_documents"];
 
 /// The condition of a row that waits for a vector of the current profile.
 fn waiting(alias: &str) -> String {
@@ -88,10 +88,10 @@ async fn the_pending_query_and_the_vector_copy_read_no_table_when_no_row_waits()
         ensure!(counts.0 >= 2000 && counts.1 == 0, "{table}: {counts:?}");
     }
     let pending = pg_plan::literal(INDEXER, "SELECT 'search_documents',workspace")?;
-    // The pending query takes each table only under the waiting condition and attempts < 5.
+    // The pending query takes search_documents only under the waiting condition and attempts < 5.
     let condition = format!("({}) AND attempts<$2", waiting(""));
     ensure!(
-        pending.matches(&condition).count() == 2,
+        pending.matches(&condition).count() == 1,
         "the pending query: {pending}"
     );
     ensure!(MAX_ATTEMPTS == 5, "MAX_ATTEMPTS {MAX_ATTEMPTS}");

@@ -55,11 +55,19 @@ async fn save(
     Ok(())
 }
 
-/// Each search row of the workspace: (title, attempts, has a vector, current profile).
+/// Each current search row of the workspace: (title, attempts, has a vector, current profile).
 async fn rows(pool: &deadpool_postgres::Pool, ws: &str) -> Result<Vec<(String, i32, bool, bool)>> {
-    Ok(pool.get().await?.query("SELECT title,attempts,embedding IS NOT NULL,embedding_profile IS NOT DISTINCT FROM $2 FROM joppa.search_documents WHERE workspace=$1
-        UNION ALL SELECT title,attempts,embedding IS NOT NULL,embedding_profile IS NOT DISTINCT FROM $2 FROM joppa.search_revisions WHERE workspace=$1", &[&ws, &joppa::embeddings::PROFILE]).await?
-        .iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))).collect())
+    Ok(pool
+        .get()
+        .await?
+        .query(
+            "SELECT title,attempts,embedding IS NOT NULL,embedding_profile IS NOT DISTINCT FROM $2 FROM joppa.search_documents WHERE workspace=$1",
+            &[&ws, &joppa::embeddings::PROFILE],
+        )
+        .await?
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect())
 }
 
 // hybrid-search-reconcile
@@ -97,10 +105,23 @@ async fn start_and_reconcile_embed_every_object_without_a_vector() -> Result<()>
     search_indexer::reconcile(&pool).await?;
     search_indexer::drain(&pool, &embedder).await?;
     let after = rows(&pool, &ws).await?;
+    let rev_counts: (i64, i64) = pool
+        .get()
+        .await?
+        .query_one(
+            "SELECT count(*), count(*) FILTER (WHERE embedding IS NOT NULL) FROM joppa.search_revisions WHERE workspace=$1",
+            &[&ws],
+        )
+        .await
+        .map(|r| (r.get(0), r.get(1)))?;
     run.abort();
     ensure!(
-        after.len() == 6 && after.iter().all(|r| r.2 && r.3),
+        after.len() == 3 && after.iter().all(|r| r.2 && r.3),
         "{after:?}"
+    );
+    ensure!(
+        rev_counts == (3, 0),
+        "revisions must keep FTS only: {rev_counts:?}"
     );
     Ok(())
 }

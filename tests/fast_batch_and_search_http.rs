@@ -64,7 +64,6 @@ async fn mcp_with_token(root: &str, bearer: &str, name: &str, args: Value) -> Re
 
 async fn settled(pool: &deadpool_postgres::Pool) -> Result<()> {
     let sql = "SELECT (SELECT count(*) FROM joppa.search_documents WHERE embedding IS NULL AND attempts<5)
-        + (SELECT count(*) FROM joppa.search_revisions WHERE embedding IS NULL AND attempts<5)
         + (SELECT count(*) FROM joppa.search_pending)";
     for _ in 0..300 {
         let left: i64 = pool.get().await?.query_one(sql, &[]).await?.get(0);

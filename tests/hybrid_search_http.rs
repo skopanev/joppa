@@ -52,7 +52,6 @@ async fn save(root: &str, ws: &str, id: &str, title: &str, revision: u32) -> Res
 /// built, in one workspace or in all.
 async fn pending(pool: &deadpool_postgres::Pool, ws: Option<&str>) -> Result<i64> {
     Ok(pool.get().await?.query_one("SELECT (SELECT count(*) FROM joppa.search_documents WHERE ($1::text IS NULL OR workspace=$1) AND embedding IS NULL AND attempts<5)
-        + (SELECT count(*) FROM joppa.search_revisions WHERE ($1::text IS NULL OR workspace=$1) AND embedding IS NULL AND attempts<5)
         + (SELECT count(*) FROM joppa.search_pending WHERE ($1::text IS NULL OR workspace=$1))", &[&ws]).await?.get(0))
 }
 

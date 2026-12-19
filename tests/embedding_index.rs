@@ -67,10 +67,17 @@ async fn save(
     Ok(())
 }
 
-/// The search rows of the workspace that have no vector of the current profile.
+/// The current search rows of the workspace that have no vector of the current profile.
 async fn missing(pool: &deadpool_postgres::Pool, ws: &str) -> Result<i64> {
-    Ok(pool.get().await?.query_one("SELECT (SELECT count(*) FROM joppa.search_documents WHERE workspace=$1 AND (embedding IS NULL OR embedding_profile IS DISTINCT FROM $2))
-        + (SELECT count(*) FROM joppa.search_revisions WHERE workspace=$1 AND (embedding IS NULL OR embedding_profile IS DISTINCT FROM $2))", &[&ws, &joppa::embeddings::PROFILE]).await?.get(0))
+    Ok(pool
+        .get()
+        .await?
+        .query_one(
+            "SELECT count(*) FROM joppa.search_documents WHERE workspace=$1 AND (embedding IS NULL OR embedding_profile IS DISTINCT FROM $2)",
+            &[&ws, &joppa::embeddings::PROFILE],
+        )
+        .await?
+        .get(0))
 }
 
 async fn drain(endpoint: &str, pool: &deadpool_postgres::Pool) -> Result<()> {

@@ -86,32 +86,23 @@ pub async fn drain(pool: &Pool, embedder: &Embedder) -> Result<usize> {
 
 #[derive(Clone)]
 struct Row {
-    table: &'static str,
     workspace: String,
     key: String,
-    revision: i32,
     input: String,
     hash: String,
 }
 
-/// Copy a known vector by the content_hash index to each row without one; no vector sort.
-macro_rules! reuse {
-    ($table:literal) => {
-        concat!(
-            "UPDATE joppa.", $table, " t SET embedding=s.embedding,embedding_profile=$1 ",
-            "FROM (SELECT p.ctid AS row_id,(SELECT v.embedding FROM (",
-            "(SELECT d.embedding FROM joppa.search_documents d WHERE d.content_hash=p.content_hash ",
-            "AND d.embedding IS NOT NULL AND d.embedding_profile=$1 LIMIT 1) UNION ALL ",
-            "(SELECT r.embedding FROM joppa.search_revisions r WHERE r.content_hash=p.content_hash ",
-            "AND r.embedding IS NOT NULL AND r.embedding_profile=$1 LIMIT 1)) v LIMIT 1) AS embedding ",
-            "FROM joppa.", $table, " p WHERE p.embedding IS NULL OR p.embedding_profile IS DISTINCT FROM $1) s ",
-            "WHERE t.ctid=s.row_id AND s.embedding IS NOT NULL"
-        )
-    };
-}
+/// Copy a known vector by the content_hash index to each current document without one.
+const REUSE_DOCUMENTS: &str = concat!(
+    "UPDATE joppa.search_documents t SET embedding=s.embedding,embedding_profile=$1 ",
+    "FROM (SELECT p.ctid AS row_id,(SELECT d.embedding FROM joppa.search_documents d ",
+    "WHERE d.content_hash=p.content_hash AND d.embedding IS NOT NULL AND d.embedding_profile=$1 LIMIT 1) AS embedding ",
+    "FROM joppa.search_documents p WHERE p.embedding IS NULL OR p.embedding_profile IS DISTINCT FROM $1) s ",
+    "WHERE t.ctid=s.row_id AND s.embedding IS NOT NULL"
+);
 
-/// The statements that copy a known vector, one for each search table.
-pub const REUSE: [&str; 2] = [reuse!("search_documents"), reuse!("search_revisions")];
+/// The statements that copy a known vector for current search documents.
+pub const REUSE: [&str; 1] = [REUSE_DOCUMENTS];
 
 async fn pending(pool: &Pool) -> Result<Vec<Row>> {
     let conn = pool.get().await?;
@@ -119,21 +110,14 @@ async fn pending(pool: &Pool) -> Result<Vec<Row>> {
         conn.execute(sql, &[&PROFILE]).await?;
     }
     let rows = conn.query("SELECT 'search_documents',workspace,kind||':'||local_id,0,title,COALESCE(embed_content,content),content_hash FROM joppa.search_documents WHERE (embedding IS NULL OR embedding_profile IS DISTINCT FROM $1) AND attempts<$2
-        UNION ALL SELECT 'search_revisions',workspace,address,revision,title,content,content_hash FROM joppa.search_revisions WHERE (embedding IS NULL OR embedding_profile IS DISTINCT FROM $1) AND attempts<$2
         ORDER BY 1,2,3,4 LIMIT $3", &[&PROFILE, &MAX_ATTEMPTS, &((BATCH * INDEXER_CONCURRENCY) as i64)]).await?;
     // The connection goes back to the pool before any provider request.
     drop(conn);
     Ok(rows
         .iter()
         .map(|r| Row {
-            table: if r.get::<_, String>(0) == "search_documents" {
-                "search_documents"
-            } else {
-                "search_revisions"
-            },
             workspace: r.get(1),
             key: r.get(2),
-            revision: r.get(3),
             input: super::search::embedding_input(r.get(4), r.get(5)),
             hash: r.get(6),
         })
@@ -216,33 +200,36 @@ fn answered(error: &anyhow::Error) -> bool {
     error.downcast_ref::<InputFault>().is_some() || error.downcast_ref::<ProviderStatus>().is_some()
 }
 
-fn target(row: &Row) -> (&'static str, &'static str) {
-    match row.table {
-        "search_documents" => (
-            "workspace=$1 AND kind=split_part($2,':',1) AND local_id=substr($2,strpos($2,':')+1) AND content_hash=$3 AND $4::int=0 AND NOT EXISTS(SELECT 1 FROM joppa.search_pending p WHERE p.workspace=$1 AND p.address IN ('*',$2))",
-            "search_documents",
-        ),
-        _ => (
-            "workspace=$1 AND address=$2 AND content_hash=$3 AND revision=$4",
-            "search_revisions",
-        ),
-    }
-}
+const TARGET_FILTER: &str = "workspace=$1 AND kind=split_part($2,':',1) AND local_id=substr($2,strpos($2,':')+1) AND content_hash=$3 AND NOT EXISTS(SELECT 1 FROM joppa.search_pending p WHERE p.workspace=$1 AND p.address IN ('*',$2))";
 
 /// Store the vector of `row`. Gives 1 when the row took it, and 0 when the row changed or
 /// waits in search_pending: such a row is not done, so a drain does not count it.
 async fn save(pool: &Pool, row: &Row, vector: &[f32]) -> Result<usize> {
-    let (filter, table) = target(row);
-    let saved = pool.get().await?.execute(&format!("UPDATE joppa.{table} SET embedding=$5::text::vector,embedding_profile=$6,last_error=NULL WHERE {filter}"),
-        &[&row.workspace, &row.key, &row.hash, &row.revision, &embeddings::literal(vector)?, &PROFILE]).await?;
+    let saved = pool
+        .get()
+        .await?
+        .execute(
+            &format!(
+                "UPDATE joppa.search_documents SET embedding=$4::text::vector,embedding_profile=$5,last_error=NULL WHERE {TARGET_FILTER}"
+            ),
+            &[
+                &row.workspace,
+                &row.key,
+                &row.hash,
+                &embeddings::literal(vector)?,
+                &PROFILE,
+            ],
+        )
+        .await?;
     Ok(saved as usize)
 }
 
 async fn attempt(pool: &Pool, row: &Row, error: &str) -> Result<()> {
-    let (filter, table) = target(row);
-    let sql = format!("UPDATE joppa.{table} SET attempts=attempts+1,last_error=$5 WHERE {filter}");
-    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 5] =
-        [&row.workspace, &row.key, &row.hash, &row.revision, &error];
+    let sql = format!(
+        "UPDATE joppa.search_documents SET attempts=attempts+1,last_error=$4 WHERE {TARGET_FILTER}"
+    );
+    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] =
+        [&row.workspace, &row.key, &row.hash, &error];
     pool.get().await?.execute(&sql, &params).await?;
     Ok(())
 }

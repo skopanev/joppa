@@ -1,6 +1,5 @@
-//! One search row for each object revision, for a search with all_versions.
-//! Only clean prose text enters content and content_hash, so metadata-only revisions share
-//! the same content_hash and reuse existing vectors with zero provider requests.
+//! One full-text search row for each object revision, for a search with all_versions.
+//! Historical revisions serve word and title search only and never receive provider vectors.
 //! A redaction renews affected revision rows so masked secrets leave the table.
 use super::*;
 

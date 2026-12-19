@@ -40,24 +40,22 @@ fn params<'a>(
     all
 }
 
-/// The number of indexed and of embedded rows that the filters keep. Without all_versions
-/// the statement has no branch on the revisions.
+/// The number of indexed and of embedded current documents that the filters keep.
+/// Historical revisions serve full-text search only and hold no vectors.
 pub(super) async fn counts(
     tx: &Transaction<'_>,
     scope: &[String],
-    all_versions: bool,
     bound: &Bound,
 ) -> Result<(i64, i64)> {
-    let (d, r) = (keep("d", 3, bound, 4), keep_rev(3, bound, 4));
-    // Each table is read once: count(*) counts the indexed rows and the filter the embedded.
-    let revisions = match all_versions {
-        true => format!(
-            "(SELECT count(*) AS n,count(*) FILTER (WHERE {EMBEDDED}) AS e FROM joppa.search_revisions r WHERE workspace=ANY($1) AND {r} AND NOT {COVERED})"
-        ),
-        false => "(SELECT 0 AS n,0 AS e)".to_owned(),
-    };
-    let row = tx.query_one(&format!("SELECT d.n+r.n,d.e+r.e FROM (SELECT count(*) AS n,count(*) FILTER (WHERE {EMBEDDED}) AS e FROM joppa.search_documents d WHERE workspace=ANY($1) AND {d}) d, {revisions} r"),
-        &params(vec![&scope, &PROFILE], &bound.narrows(), bound)).await?;
+    let d = keep("d", 3, bound, 4);
+    let row = tx
+        .query_one(
+            &format!(
+                "SELECT count(*) AS n,count(*) FILTER (WHERE {EMBEDDED}) AS e FROM joppa.search_documents d WHERE workspace=ANY($1) AND {d}"
+            ),
+            &params(vec![&scope, &PROFILE], &bound.narrows(), bound),
+        )
+        .await?;
     Ok((row.get(0), row.get(1)))
 }
 
@@ -174,51 +172,32 @@ pub(super) fn title_boost(title: &str, query: &str) -> f64 {
     if all || token { 0.025 } else { 0.0 }
 }
 
-/// The 100 nearest vectors by cosine distance, nearest first. The current documents can come
-/// from the HNSW index (`search_documents_embedding_hnsw`): its iterative scan continues in
-/// distance order until enough rows pass the workspace and node filters, up to 1,000,000 index
-/// rows. The inner list holds 200 rows, so the outer sort reads each group of equal distance
-/// at row 100 whole and orders it by key. Without all_versions the statement has no branch on
-/// the revisions, which have no vector index, and a sequential scan is off, so a narrow filter
-/// does not trade the HNSW index for a scan of each vector. With all_versions the revisions
-/// also give their 200 nearest rows in the order of the outer sort, so the check of COVERED
-/// reads only the rows that come first.
+/// The 100 nearest current-document vectors by cosine distance, nearest first.
+/// The query reads the HNSW index (`search_documents_embedding_hnsw`) with sequential and
+/// bitmap scans disabled so narrow filters keep the index. Historical revisions hold no
+/// vectors and match through full-text and title search.
 pub(super) async fn nearest(
     tx: &Transaction<'_>,
     scope: &[String],
     vector: &str,
-    all_versions: bool,
     bound: &Bound,
 ) -> Result<Vec<Row>> {
-    let (d, r) = (keep("d", 4, bound, 5), keep_rev(4, bound, 5));
-    let revisions = if all_versions {
-        format!("UNION ALL
-        (SELECT r.workspace,r.kind,r.local_id,r.revision,r.embedding <=> $3::text::vector AS distance FROM joppa.search_revisions r
-        WHERE r.workspace=ANY($1) AND {r} AND r.embedding IS NOT NULL AND r.embedding_profile=$2 AND NOT {COVERED}
-        ORDER BY distance,r.workspace,r.kind,r.local_id,r.revision LIMIT 200)")
-    } else {
-        String::new()
-    };
+    let d = keep("d", 4, bound, 5);
     tx.batch_execute(
         "SET LOCAL hnsw.ef_search = 100; SET LOCAL hnsw.iterative_scan = strict_order; SET LOCAL hnsw.max_scan_tuples = 1000000",
     )
     .await?;
-    if !all_versions {
-        tx.batch_execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
-            .await?;
-    }
+    tx.batch_execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
+        .await?;
     let rows = tx.query(&format!("SELECT workspace,kind,local_id,rev FROM (
         (SELECT d.workspace,d.kind,d.local_id,-1 AS rev,d.embedding <=> $3::text::vector AS distance FROM joppa.search_documents d
         WHERE d.workspace=ANY($1) AND {d} AND d.embedding IS NOT NULL AND d.embedding_profile=$2
         ORDER BY d.embedding <=> $3::text::vector LIMIT 200)
-        {revisions}
       ) c ORDER BY distance,workspace,kind,local_id,rev LIMIT 100"),
       &params(vec![&scope, &PROFILE, &vector], &bound.narrows(), bound)).await;
-    if !all_versions {
-        let _ = tx
-            .batch_execute("SET LOCAL enable_seqscan = on; SET LOCAL enable_bitmapscan = on")
-            .await;
-    }
+    let _ = tx
+        .batch_execute("SET LOCAL enable_seqscan = on; SET LOCAL enable_bitmapscan = on")
+        .await;
     Ok(rows?)
 }
 

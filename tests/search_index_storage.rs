@@ -52,7 +52,6 @@ async fn settled(pool: &deadpool_postgres::Pool, ws: &str) -> Result<()> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(20) {
         let pending: i64 = pool.get().await?.query_one("SELECT (SELECT count(*) FROM joppa.search_documents WHERE workspace=$1 AND embedding IS NULL)
-            + (SELECT count(*) FROM joppa.search_revisions WHERE workspace=$1 AND embedding IS NULL)
             + (SELECT count(*) FROM joppa.search_pending WHERE workspace=$1)", &[&ws]).await?.get(0);
         if pending == 0 {
             return Ok(());

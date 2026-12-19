@@ -74,7 +74,7 @@ pub(super) async fn answer(
     // The MCP reply gives no index counters, so it does not count them (ac:5za7xuyp).
     let (total, embedded) = match flags.lean {
         true => (0, 0),
-        false => candidates::counts(&tx, scope, flags.all_versions, &bound).await?,
+        false => candidates::counts(&tx, scope, &bound).await?,
     };
     if semantic == "ready" && embedded < total {
         semantic = "pending";
@@ -94,7 +94,7 @@ pub(super) async fn answer(
         exact.insert(key, (is_exact, row.get(5)));
     }
     if let Some(vector) = &vector {
-        let rows = candidates::nearest(&tx, scope, vector, flags.all_versions, &bound).await?;
+        let rows = candidates::nearest(&tx, scope, vector, &bound).await?;
         for (rank, row) in rows.iter().enumerate() {
             let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
             *scores.entry(key).or_default() += 1.0 / (61.0 + rank as f64);

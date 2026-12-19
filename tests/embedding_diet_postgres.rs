@@ -1,7 +1,6 @@
 //! Embedding diet integration test against isolated PostgreSQL with pgvector.
-//! Verifies that operational, quiet, key_write, reference, structured, and machine fields
-//! stay out of provider requests and trigger zero re-embeddings on documents, children,
-//! and revisions, while revisions keep vectors and comments stay searchable via FTS.
+//! Verifies operational and quiet fields stay out of provider requests, revisions hold no
+//! vectors, and comments stay searchable via full-text search.
 #[path = "common/search_world.rs"]
 mod world;
 use anyhow::{Result, ensure};
@@ -29,14 +28,14 @@ async fn exec(pool: &deadpool_postgres::Pool, ws: &str, actor: &str, cmd: Value)
     Ok(())
 }
 
-async fn missing(pool: &deadpool_postgres::Pool, ws: &str) -> Result<i64> {
-    let sql = "SELECT (SELECT count(*) FROM joppa.search_documents WHERE workspace=$1 AND (embedding IS NULL OR embedding_profile IS DISTINCT FROM $2)) + (SELECT count(*) FROM joppa.search_revisions WHERE workspace=$1 AND (embedding IS NULL OR embedding_profile IS DISTINCT FROM $2))";
-    Ok(pool
+async fn counts(pool: &deadpool_postgres::Pool, ws: &str) -> Result<(i64, i64)> {
+    let sql = "SELECT (SELECT count(*) FROM joppa.search_documents WHERE workspace=$1 AND (embedding IS NULL OR embedding_profile IS DISTINCT FROM $2)), (SELECT count(*) FROM joppa.search_revisions WHERE workspace=$1 AND embedding IS NOT NULL)";
+    let row = pool
         .get()
         .await?
         .query_one(sql, &[&ws, &joppa::embeddings::PROFILE])
-        .await?
-        .get(0))
+        .await?;
+    Ok((row.get(0), row.get(1)))
 }
 
 fn sent_texts(fake: &world::Fake) -> Vec<String> {
@@ -102,12 +101,13 @@ async fn operational_quiet_and_comment_edits_send_zero_embedding_requests() -> R
     let (fake, endpoint) = world::provider().await?;
     let embedder = Embedder::new("test-only-key".into(), endpoint)?;
     search_indexer::drain(&pool, &embedder).await?;
+    ensure!(counts(&pool, &ws).await? == (0, 0), "docs only");
+    let initial = sent_texts(&fake);
     ensure!(
-        missing(&pool, &ws).await? == 0,
-        "initial rows missing vectors"
+        initial.len() == 4,
+        "expected 4 current-doc vectors: {initial:?}"
     );
-
-    let joined = sent_texts(&fake).join("\n---\n");
+    let joined = initial.join("\n---\n");
     for allowed in [
         "Return HTTP 400 for negative sums.",
         "Applies to card payments.",
@@ -169,10 +169,7 @@ async fn operational_quiet_and_comment_edits_send_zero_embedding_requests() -> R
     exec(&pool, &ws, &owner_hex, json!({"op":"save_object","kind":"test","id":"t1","revision":1,"parent":"ac:a1","data":{"repository":"app","reporter_name":"suite::neg_amount_v2"},"reason":"Runner rename"})).await?;
 
     search_indexer::drain(&pool, &embedder).await?;
-    ensure!(
-        missing(&pool, &ws).await? == 0,
-        "post-metadata rows missing vectors"
-    );
+    ensure!(counts(&pool, &ws).await? == (0, 0), "post-metadata counts");
     let after_meta = sent_texts(&fake);
     ensure!(
         after_meta.is_empty(),
@@ -209,13 +206,15 @@ async fn operational_quiet_and_comment_edits_send_zero_embedding_requests() -> R
     search_indexer::drain(&pool, &embedder).await?;
     let after_ac = sent_texts(&fake);
     ensure!(
-        after_ac.iter().all(|s| s.contains("HTTP 422")
-            && !s.contains("UniqueAuditToken42")
-            && !s.contains("worker-gamma")),
-        "{after_ac:?}"
+        after_ac.len() == 1
+            && after_ac[0].contains("HTTP 422")
+            && !after_ac[0].contains("UniqueAuditToken42")
+            && !after_ac[0].contains("worker-gamma")
+            && counts(&pool, &ws).await? == (0, 0),
+        "expected 1 clean AC vector and 0 revision vectors: {after_ac:?}"
     );
 
-    // all_versions still finds old wording from search_revisions.
+    // all_versions still finds old wording via FTS and stays semantic_status ready.
     let flags = store::search::Flags {
         all_versions: true,
         ..Default::default()
@@ -227,14 +226,15 @@ async fn operational_quiet_and_comment_edits_send_zero_embedding_requests() -> R
         "HTTP 400",
         &Default::default(),
         10,
-        None,
+        Some(&embedder),
         flags,
     )
     .await?;
     ensure!(
-        hist["items"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|i| i["id"] == "a1" && i["historical"] == true)),
+        hist["semantic_status"] == "ready"
+            && hist["items"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|i| i["id"] == "a1" && i["historical"] == true)),
         "{hist}"
     );
     Ok(())
