@@ -26,21 +26,27 @@ pub(super) async fn data(
     let Some(text) = data else {
         return Ok(Data::default());
     };
-    let sql = "SELECT COALESCE(first_view->'dimensions','[]'::jsonb)::text,COALESCE(first_view->'computed_fields','[]'::jsonb)::text FROM joppa.board_cache WHERE workspace=$1";
-    let row = client.query_opt(sql, &[&workspace]).await?;
-    let (stored, computed): (serde_json::Value, Vec<String>) = match row {
-        Some(row) => (
-            serde_json::from_str(row.get(0))?,
-            serde_json::from_str(row.get(1))?,
-        ),
-        None => (serde_json::Value::Null, vec![]),
-    };
-    let fields: Vec<String> = stored
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| d["field"].as_str().map(String::from))
-        .collect();
+    let key = format!("envelope_meta {workspace}");
+    let (fields, computed): (Vec<String>, Vec<String>) =
+        crate::node_filter::memo::kept(key, async {
+            let sql = "SELECT COALESCE(first_view->'dimensions','[]'::jsonb)::text,COALESCE(first_view->'computed_fields','[]'::jsonb)::text FROM joppa.board_cache WHERE workspace=$1";
+            let row = client.query_opt(sql, &[&workspace]).await?;
+            let (stored, computed): (serde_json::Value, Vec<String>) = match row {
+                Some(row) => (
+                    serde_json::from_str(row.get(0))?,
+                    serde_json::from_str(row.get(1))?,
+                ),
+                None => (serde_json::Value::Null, vec![]),
+            };
+            let fields: Vec<String> = stored
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d["field"].as_str().map(String::from))
+                .collect();
+            Ok((fields, computed))
+        })
+        .await?;
     let filter: serde_json::Value = serde_json::from_str(text)?;
     let (combination, mut rest) = crate::filter_dimensions::split(&filter, &fields);
     let mut part = serde_json::Map::new();

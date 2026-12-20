@@ -47,16 +47,12 @@ async fn tiers_check_only_the_untaken_nodes_of_the_outer_filters() -> Result<()>
     let items = reply["items"].as_array().into_iter().flatten();
     let got: Vec<&str> = items.filter_map(|i| i["address"].as_str()).collect();
     assert_eq!(got, ["ac:ac1", "ac:ac2", "ac:ac3"]);
-    let outer = calls(
-        &conn,
-        "%o.present AND ($2::text IS NULL AND $3::text[] IS NULL)%",
-    )
-    .await?;
+    let outer = calls(&conn, "%o.present AND o.kind=$2 AND o.document->%").await?;
     ensure!(
         outer == 1,
         "expected 1 read of the outer filters, got {outer}"
     );
-    let bound = "%o.present AND (o.workspace=$2 AND o.address=ANY($3::text[])) AND%";
+    let bound = "%o.present AND o.address=ANY($2::text[]) AND o.kind=$3 AND o.document->%";
     let tiers = calls(&conn, bound).await?;
     ensure!(tiers == 1, "expected 1 tier SQL by address, got {tiers}");
     let sets = calls(&conn, "%(o.computed @> ANY(%").await?;

@@ -87,7 +87,7 @@ pub(super) async fn keeps_cached(
     );
     let full = query_keeps(client, workspace, filter, archived, None);
     let narrow = query_keeps(client, workspace, filter, archived, scope);
-    memo::cached_within(key, scope, 200, full, narrow).await
+    memo::cached_within(key, scope, 1000, full, narrow).await
 }
 
 /// Emit only the active clauses so generic plans keep partial `objects_kind`/`objects_owner`

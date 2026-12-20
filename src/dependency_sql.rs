@@ -93,12 +93,26 @@ async fn read(client: &impl GenericClient, workspace: &str, archived: bool) -> R
     let (direct, dependents) = walk(&edges, archived);
     let mut blocked = direct.clone();
     let mut level: Vec<String> = direct.into_iter().collect();
+    let aliases = if level.is_empty() {
+        false
+    } else {
+        crate::node_filter::has_aliases(client, workspace).await?
+    };
+    let children_sql = match (aliases, archived) {
+        (true, _) => CHILDREN,
+        (false, false) => CHILDREN_DIRECT_PRESENT,
+        (false, true) => CHILDREN_DIRECT_ALL,
+    };
     // Each step reads the children of the last level. A child names its parent by its address
     // or by an old alias of it. A tree has no cycle, and `blocked` stops a repeated node too.
     while !level.is_empty() {
-        let rows = client
-            .query(CHILDREN, &[&workspace, &level, &archived])
-            .await?;
+        let rows = if aliases {
+            client
+                .query(children_sql, &[&workspace, &level, &archived])
+                .await?
+        } else {
+            client.query(children_sql, &[&workspace, &level]).await?
+        };
         level = (rows.iter().map(|r| r.get::<_, String>(0)))
             .filter(|child| blocked.insert(child.clone()))
             .collect();
@@ -112,6 +126,9 @@ async fn read(client: &impl GenericClient, workspace: &str, archived: bool) -> R
 /// The children of the nodes $2 of workspace $1, also archived ones with $3.
 const CHILDREN: &str = "SELECT c.address FROM joppa.objects c WHERE c.workspace=$1 AND (c.present OR $3)
     AND c.parent IN (SELECT unnest($2::text[]) UNION SELECT a.address FROM joppa.object_aliases a WHERE a.workspace=$1 AND a.target=ANY($2::text[]))";
+const CHILDREN_DIRECT_PRESENT: &str = "SELECT c.address FROM joppa.objects c WHERE c.workspace=$1 AND c.present AND c.parent=ANY($2::text[])";
+const CHILDREN_DIRECT_ALL: &str =
+    "SELECT c.address FROM joppa.objects c WHERE c.workspace=$1 AND c.parent=ANY($2::text[])";
 
 /// Each `depends_on` edge of workspace $1 with the presence and the satisfaction of its source
 /// and of its target. A missing node has null facts.

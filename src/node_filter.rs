@@ -19,6 +19,7 @@ mod sets;
 #[path = "node_filter_sql.rs"]
 mod sql;
 pub use fields::{Changed, Range, journal_time};
+pub(crate) use lists::has_aliases;
 pub use sets::DataSets;
 use sets::list;
 pub use sql::{ASSIGNEE, Bound, Kept, Ranks, SUBTREE, TONE, bind, kept_by_sets};

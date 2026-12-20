@@ -164,15 +164,15 @@ async fn kids(
     let match_archived = allow_archived && parent.archived();
     let key =
         format!("parent {workspace} {allow_archived} {sub_allow} {match_archived} {parent:?}");
-    let full = scope::kids_all(
+    let full = Box::pin(scope::kids_all(
         client,
         workspace,
         parent,
         allow_archived,
         sub_allow,
         match_archived,
-    );
-    let narrowed = async {
+    ));
+    let narrowed = Box::pin(async {
         match within {
             Some(set) => {
                 scope::kids_in(
@@ -188,7 +188,7 @@ async fn kids(
             }
             None => Ok(BTreeSet::new()),
         }
-    };
+    });
     super::memo::cached_within(key, within, SCOPE_LIMIT, full, narrowed).await
 }
 
@@ -206,14 +206,20 @@ async fn parents(
     let sub_allow = allow_archived && any_archived(child);
     let match_archived = allow_archived && child.archived();
     let key = format!("child {workspace} {sub_allow} {match_archived} {child:?}");
-    let full = scope::parents_all(client, workspace, child, sub_allow, match_archived);
-    let narrowed = async {
+    let full = Box::pin(scope::parents_all(
+        client,
+        workspace,
+        child,
+        sub_allow,
+        match_archived,
+    ));
+    let narrowed = Box::pin(async {
         match within {
             Some(set) => {
                 scope::parents_in(client, workspace, child, sub_allow, match_archived, set).await
             }
             None => Ok(BTreeSet::new()),
         }
-    };
+    });
     super::memo::cached_within(key, within, SCOPE_LIMIT, full, narrowed).await
 }

@@ -76,7 +76,7 @@ async fn parent_walk_uses_index_only_scan_and_list_and_group_by_share_bind_cache
         &[&ws],
     )
     .await?;
-    conn.batch_execute("ANALYZE joppa.objects").await?;
+    conn.batch_execute("VACUUM ANALYZE joppa.objects").await?;
 
     // Under force_generic_plan, WALK_PRESENT must use Index Only Scan with Index Cond on parent.
     let walk_sql = "WITH RECURSIVE node(address) AS (SELECT COALESCE(t.target,p) FROM unnest($2::text[]) p LEFT JOIN joppa.object_aliases t ON t.workspace=$1 AND t.address=p), sub(address,depth) AS (SELECT c.address,1 FROM node n LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=n.address CROSS JOIN LATERAL (VALUES (n.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key AND c.present WHERE k.key IS NOT NULL UNION SELECT c.address,s.depth+1 FROM sub s LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key AND c.present WHERE k.key IS NOT NULL AND ($3::int IS NULL OR s.depth<$3) AND ($4::text[] IS NULL OR split_part(s.address,':',1)=ANY($4::text[]))) SELECT DISTINCT address FROM sub WHERE $5::text[] IS NULL OR split_part(address,':',1)=ANY($5::text[])";
@@ -139,7 +139,7 @@ async fn parent_walk_uses_index_only_scan_and_list_and_group_by_share_bind_cache
     );
     let walk_calls: i64 = conn
         .query_one(
-            "SELECT COALESCE(SUM(calls),0)::bigint FROM pg_stat_statements WHERE query LIKE '%WITH RECURSIVE node(address)%' AND query NOT LIKE '%pg_stat_statements%'",
+            "SELECT COALESCE(SUM(calls),0)::bigint FROM pg_stat_statements WHERE query LIKE '%WITH RECURSIVE%sub(address,depth)%' AND query NOT LIKE '%pg_stat_statements%'",
             &[],
         )
         .await?

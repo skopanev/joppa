@@ -2,9 +2,9 @@
 //! nodes that match the other filters and at least one tier. A list gives the nodes of the
 //! first tier first, then the nodes of the next tier, and so on. A tier reads every level
 //! when it names no parent, so `{}` keeps every node as the last fallback.
-use super::{Bound, NodeFilter, plain, plain_within};
+use super::{Bound, NodeFilter, direct, plain, plain_within};
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
 
@@ -66,17 +66,27 @@ async fn match_one(
     if filter == &NodeFilter::default() {
         return Ok(None);
     }
-    let mut bound =
-        plain_within(client, workspace, filter, false, archived, Some(candidates)).await?;
+    let Some(eff) = direct::inherit_kinds(filter, outer.filter.kinds.as_deref()) else {
+        return Ok(Some(vec![]));
+    };
+    let bound = plain_within(client, workspace, &eff, false, archived, Some(candidates)).await?;
     if bound.keeps_all() {
         return Ok(None);
     }
-    let mut matched = taken(&bound, candidates);
-    if !set_only(&bound, outer) && !matched.is_empty() {
-        let present = if archived { "TRUE" } else { "o.present" };
-        bound.descendants = Some(matched);
-        bound.exclude = false;
-        matched = addresses(client, workspace, present, &bound).await?;
+    let mut matched = direct::taken(&bound, candidates);
+    if !bound.direct_applied && !direct::set_only(&bound, outer) && !matched.is_empty() {
+        let scope: BTreeSet<String> = matched.into_iter().collect();
+        let env = direct::env(&bound);
+        let hits = Box::pin(direct::addresses(
+            client,
+            workspace,
+            archived,
+            &bound.filter,
+            &env,
+            Some(&scope),
+        ))
+        .await?;
+        matched = hits.into_iter().collect();
     }
     Ok(Some(matched))
 }
@@ -157,8 +167,26 @@ pub(super) async fn rank(
     outer: &Bound,
 ) -> Result<(Vec<String>, Ranks)> {
     let present = if archived { "TRUE" } else { "o.present" };
-    let all = match exact_set(outer) {
+    let all = match direct::exact_set(outer) {
         Some(list) => list,
+        None if !outer.roots && !outer.exclude => {
+            let scope: Option<BTreeSet<String>> = outer
+                .descendants
+                .as_ref()
+                .map(|d| d.iter().cloned().collect());
+            let env = direct::env(outer);
+            Box::pin(direct::addresses(
+                client,
+                workspace,
+                archived,
+                &outer.filter,
+                &env,
+                scope.as_ref(),
+            ))
+            .await?
+            .into_iter()
+            .collect()
+        }
         None => addresses(client, workspace, present, outer).await?,
     };
     let mut remaining: BTreeSet<String> = all.iter().cloned().collect();
@@ -202,41 +230,4 @@ async fn addresses(
     params.extend(bound.params());
     let rows = client.query(&sql, &params).await?;
     Ok(rows.iter().map(|row| row.get(0)).collect())
-}
-
-/// The nodes of `remaining` that the address set of `bound` keeps.
-fn taken(bound: &Bound, remaining: &BTreeSet<String>) -> Vec<String> {
-    let own: Option<HashSet<&String>> = bound.descendants.as_ref().map(|d| d.iter().collect());
-    let keeps = |a: &&String| own.as_ref().is_none_or(|s| s.contains(*a) != bound.exclude);
-    remaining.iter().filter(keeps).cloned().collect()
-}
-
-/// True when the clause of `bound` keeps only its address set, so a tier needs no SQL. A
-/// condition that is equal to the condition of `outer` keeps every node of the outer set.
-fn set_only(bound: &Bound, outer: &Bound) -> bool {
-    let (f, o) = (&bound.filter, &outer.filter);
-    let tones = f.statuses == o.statuses && bound.combination == outer.combination;
-    let assignee = f.assignee.as_deref().is_none_or(str::is_empty) || f.assignee == o.assignee;
-    !bound.roots
-        && (f.kinds.is_none() || f.kinds == o.kinds)
-        && (f.statuses.is_none() || tones)
-        && (f.owner.is_none() || f.owner == o.owner)
-        && assignee
-        && (bound.data.is_none() || bound.data == outer.data)
-}
-
-/// Return `outer`'s address set directly when `walk()` already enforced presence and `kinds`
-/// and no additional SQL clause (`data`, `status`, `owner`, `assignee`, `roots`) remains.
-fn exact_set(outer: &Bound) -> Option<Vec<String>> {
-    let f = &outer.filter;
-    let walked =
-        f.parent.as_deref().is_some_and(|p| p != "*") || f.parents.is_some() || f.depth.is_some();
-    let ready = walked
-        && !outer.exclude
-        && !outer.roots
-        && f.statuses.is_none()
-        && f.owner.is_none()
-        && f.assignee.as_deref().is_none_or(str::is_empty)
-        && outer.data.is_none();
-    ready.then(|| outer.descendants.clone()).flatten()
 }

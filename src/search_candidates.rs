@@ -7,14 +7,25 @@ use anyhow::Result;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Row, Transaction};
 
+#[path = "search_candidates_all.rs"]
+mod all_versions;
 #[path = "search_titles.rs"]
 mod title_match;
 pub(super) use title_match::title_boost;
 use title_match::{exact_sql, title_patterns};
 
-/// A revision row that the current document already covers is not a candidate. The join reads
-/// the primary keys of both tables, so the nearest query checks only the rows that it orders.
-const COVERED: &str = "EXISTS(SELECT 1 FROM joppa.objects o JOIN joppa.search_documents c ON c.workspace=o.workspace AND c.kind=o.kind AND c.local_id=o.local_id WHERE o.workspace=r.workspace AND o.address=r.address AND o.revision=r.revision)";
+/// One candidate word or exact-ID hit returned by `words`.
+pub(super) struct WordHit {
+    pub workspace: String,
+    pub kind: String,
+    pub local_id: String,
+    pub rev: i32,
+    pub exact: bool,
+    pub item: bool,
+    pub title: String,
+    /// Presence from `objects` when `all_versions` checked it, else `None`.
+    pub present: Option<bool>,
+}
 
 /// An embedded row of the current profile ($2).
 const EMBEDDED: &str = "embedding IS NOT NULL AND embedding_profile=$2";
@@ -29,12 +40,12 @@ pub(super) fn keep(alias: &str, flag: usize, bound: &Bound, first: usize) -> Str
 }
 
 /// The filter of the revision rows: the object of a revision has the address of the row.
-fn keep_rev(flag: usize, bound: &Bound, first: usize) -> String {
+pub(super) fn keep_rev(flag: usize, bound: &Bound, first: usize) -> String {
     keep("r", flag, bound, first)
         .replace("o.address=r.kind||':'||r.local_id", "o.address=r.address")
 }
 
-fn params<'a>(
+pub(super) fn params<'a>(
     head: Vec<&'a (dyn ToSql + Sync)>,
     narrows: &'a bool,
     bound: &'a Bound,
@@ -65,25 +76,27 @@ pub(super) async fn counts(
 }
 
 /// The word matches, the exact item ID and the exact address or local ID, best first. Each
-/// row gives workspace, kind, local ID, revision (-1 for the current document), exact, item and title.
+/// hit gives workspace, kind, local ID, revision (-1 for the current document), exact, item,
+/// title, and optional presence when `all_versions` checked it.
 pub(super) async fn words(
     tx: &Transaction<'_>,
     scope: &[String],
     query: &str,
     all_versions: bool,
     bound: &Bound,
-) -> Result<Vec<Row>> {
-    let (d, r) = (keep("d", 3, bound, 4), keep_rev(3, bound, 4));
+) -> Result<Vec<WordHit>> {
     let patterns = title_patterns(query);
+    if all_versions {
+        return all_versions::words(tx, scope, query, bound, &patterns).await;
+    }
+    let d = keep("d", 3, bound, 4);
     let pat_start = 12;
-    let title_clause = |alias: &str| -> String {
-        patterns
-            .iter()
-            .enumerate()
-            .map(|(i, _)| format!("lower({alias}.title) LIKE ${}::text", pat_start + i))
-            .collect::<Vec<_>>()
-            .join(" OR ")
-    };
+    let title_clause = patterns
+        .iter()
+        .enumerate()
+        .map(|(i, _)| format!("lower(d.title) LIKE ${}::text", pat_start + i))
+        .collect::<Vec<_>>()
+        .join(" OR ");
     let terms = "(websearch_to_tsquery('simple',$2) || websearch_to_tsquery('english',$2) || websearch_to_tsquery('russian',$2))";
     let doc_titles = if patterns.is_empty() {
         String::new()
@@ -91,71 +104,40 @@ pub(super) async fn words(
         format!(
             "UNION ALL
       SELECT d.workspace,d.kind,d.local_id,-1,false,false,0::real,d.title FROM joppa.search_documents d
-      WHERE (d.workspace||'')=ANY($1) AND {d} AND ({})",
-            title_clause("d")
+      WHERE (d.workspace||'')=ANY($1) AND {d} AND ({title_clause})"
         )
-    };
-    let rev_titles = if patterns.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "UNION ALL
-      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,0::real,r.title FROM joppa.search_revisions r
-      WHERE (r.workspace||'')=ANY($1) AND {r} AND ({}) AND NOT {COVERED}",
-            title_clause("r")
-        )
-    };
-    let rev_cte = if all_versions {
-        format!(
-            "rev_fts AS MATERIALIZED (
-      SELECT r.workspace,r.kind,r.local_id,r.revision,r.title FROM joppa.search_revisions r
-      WHERE (r.workspace||'')=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}),"
-        )
-    } else {
-        String::new()
-    };
-    let revisions = if all_versions {
-        format!(
-            "UNION ALL
-      SELECT x.workspace,x.kind,x.local_id,x.revision,false,false,
-        CASE WHEN (SELECT count(*) FROM rev_fts)<=250
-          THEN ts_rank_cd((SELECT r.terms FROM joppa.search_revisions r WHERE r.workspace=x.workspace AND r.address=x.kind||':'||x.local_id AND r.revision=x.revision),{terms})
-          ELSE (0.001::real+ts_rank_cd(to_tsvector('simple',x.title),websearch_to_tsquery('simple',$2)))
-        END,x.title FROM rev_fts x
-      {rev_titles}"
-        )
-    } else {
-        String::new()
     };
     let exact_branches = exact_sql(query, &d);
-    let live_first = if all_versions {
-        "(matches.rev<0 OR EXISTS(SELECT 1 FROM joppa.search_documents c WHERE c.workspace=matches.workspace AND c.kind=matches.kind AND c.local_id=matches.local_id)) DESC,"
-    } else {
-        ""
-    };
     let sql = format!(
-        "WITH {rev_cte}matches AS (
+        "WITH matches AS (
       SELECT d.workspace,d.kind,d.local_id,-1 AS rev,false AS exact,false AS item,ts_rank_cd(d.terms,{terms}) AS rank,d.title AS title FROM joppa.search_documents d
       WHERE (d.workspace||'')=ANY($1) AND {d} AND d.terms @@ {terms}
       {doc_titles}
-      {revisions}
       {exact_branches})
       SELECT workspace,kind,local_id,rev,bool_or(exact),bool_or(item),COALESCE(max(title),'') FROM matches GROUP BY workspace,kind,local_id,rev
-      ORDER BY bool_or(exact) DESC,max(rank) DESC,{live_first}workspace,kind,local_id,rev"
+      ORDER BY bool_or(exact) DESC,max(rank) DESC,workspace,kind,local_id,rev"
     );
-    if !all_versions {
-        tx.batch_execute("SET LOCAL enable_seqscan = off").await?;
-    }
+    tx.batch_execute("SET LOCAL enable_seqscan = off").await?;
     let narrows = bound.narrows();
     let mut args = params(vec![&scope, &query], &narrows, bound);
     for pat in &patterns {
         args.push(pat);
     }
     let rows = tx.query(&sql, &args).await;
-    if !all_versions {
-        let _ = tx.batch_execute("SET LOCAL enable_seqscan = on").await;
-    }
-    Ok(rows?)
+    let _ = tx.batch_execute("SET LOCAL enable_seqscan = on").await;
+    Ok(rows?
+        .into_iter()
+        .map(|row| WordHit {
+            workspace: row.get(0),
+            kind: row.get(1),
+            local_id: row.get(2),
+            rev: row.get(3),
+            exact: row.get(4),
+            item: row.get(5),
+            title: row.get(6),
+            present: None,
+        })
+        .collect())
 }
 
 /// The title of each key: the current document, else the revision.

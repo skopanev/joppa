@@ -3,6 +3,8 @@ use super::NodeFilter;
 use anyhow::Result;
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
+#[path = "node_filter_direct.rs"]
+mod direct;
 #[path = "node_filter_envelope.rs"]
 mod envelope;
 #[path = "node_filter_keep.rs"]
@@ -12,7 +14,7 @@ mod tiers;
 pub use keep::{Kept, kept_by_sets};
 pub use tiers::{Ranks, bind, tiers};
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Bound {
     workspace: String,
     descendants: Option<Vec<String>>,
@@ -23,17 +25,15 @@ pub struct Bound {
     pub combination: Option<String>,
     envelope: bool,
     computed: usize,
+    direct_applied: bool,
     pub ranks: Option<Ranks>,
 }
 
 /// The refusal of the archived tone in a read that keeps only present nodes.
 pub const ARCHIVED_REFUSAL: &str = "status purple marks archived nodes; find them with joppa_objects, or with joppa_search and all_versions";
 
-/// The descendants of $2, or the top nodes when $2 is null, within depth $3. $4 also walks
-/// below archived nodes. A child names its parent by its address or by an old alias of it, and
-/// a node without an alias adds no null key to the join.
-/// Each step joins the parent key by the index on objects(workspace, parent), so a step does
-/// not compare each node with each parent.
+/// Descendants of $2 (or top nodes when $2 is null) within depth $3, plus archived when $4.
+/// Resolves old aliases and joins `objects(workspace, parent)` at each step.
 pub const SUBTREE: &str = "WITH RECURSIVE node(address) AS (
         SELECT COALESCE((SELECT target FROM joppa.object_aliases WHERE workspace=$1 AND address=$2),$2)
     ), sub(address,depth) AS (
@@ -76,30 +76,31 @@ pub(super) async fn plain_within(
     within: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<Bound> {
     anyhow::ensure!(archived || !filter.archived(), ARCHIVED_REFUSAL);
+    let env = envelope::data(client, workspace, filter.data.as_deref()).await?;
     let set = Box::pin(super::lists::walk(client, workspace, filter, archived)).await?;
     let start = Kept {
         set,
         exclude: false,
     };
-    let narrow = keep::narrow(client, workspace, filter, archived, start, within);
-    let kept = Box::pin(narrow).await?;
-    let (descendants, exclude) = (kept.set.map(|s| s.into_iter().collect()), kept.exclude);
-    let envelope::Data {
-        text: data,
-        key: combination,
-        envelope,
-        computed,
-    } = envelope::data(client, workspace, filter.data.as_deref()).await?;
+    let (start, direct_applied) = Box::pin(direct::pre_narrow(
+        client, workspace, filter, archived, &env, start, within,
+    ))
+    .await?;
+    let kept = Box::pin(keep::narrow(
+        client, workspace, filter, archived, start, within,
+    ))
+    .await?;
     Ok(Bound {
         workspace: workspace.to_owned(),
-        descendants,
-        exclude,
+        descendants: kept.set.map(|s| s.into_iter().collect()),
+        exclude: kept.exclude,
         roots: roots && filter.parent.is_none() && filter.parents.is_none() && !filter.narrows(),
         filter: filter.clone(),
-        data,
-        combination,
-        envelope,
-        computed,
+        data: env.text,
+        combination: env.key,
+        envelope: env.envelope,
+        computed: env.computed,
+        direct_applied,
         ranks: None,
     })
 }
@@ -110,14 +111,7 @@ impl Bound {
         Bound {
             workspace: workspace.to_owned(),
             descendants: Some(addresses),
-            exclude: false,
-            roots: false,
-            filter: NodeFilter::default(),
-            data: None,
-            combination: None,
-            envelope: false,
-            computed: 0,
-            ranks: None,
+            ..Self::default()
         }
     }
 
@@ -195,47 +189,46 @@ impl Bound {
 
     /// The 8 parameters of the clause, in its order.
     pub fn params(&self) -> [&(dyn ToSql + Sync); 8] {
+        let ws: &(dyn ToSql + Sync) = if self.descendants.is_some() {
+            &self.workspace
+        } else {
+            &NONE
+        };
+        let assignee = match self.filter.assignee.as_deref() {
+            Some("") => &NONE,
+            _ => &self.filter.assignee,
+        };
         [
-            if self.descendants.is_some() {
-                &self.workspace
-            } else {
-                &NONE
-            },
+            ws,
             &self.descendants,
             &self.roots,
             &self.filter.kinds,
             &self.filter.statuses,
             &self.filter.owner,
-            match self.filter.assignee.as_deref() {
-                Some("") => &NONE,
-                _ => &self.filter.assignee,
-            },
+            assignee,
             &self.data,
         ]
     }
 
-    /// True when the clause can drop a node.
     pub fn narrows(&self) -> bool {
         self.roots || self.descendants.is_some() || self.filter.narrows()
     }
 
-    /// True when no condition of `clause` can drop a node.
     pub(super) fn keeps_all(&self) -> bool {
+        let f = &self.filter;
         !self.roots
             && self.descendants.is_none()
-            && self.filter.kinds.is_none()
-            && self.filter.statuses.is_none()
-            && self.filter.owner.is_none()
-            && self.filter.assignee.is_none()
+            && f.kinds.is_none()
+            && f.statuses.is_none()
+            && f.owner.is_none()
+            && f.assignee.is_none()
             && self.data.is_none()
     }
 
-    /// True when the bound address set is empty and cannot match any node.
     pub(super) fn is_empty(&self) -> bool {
         !self.exclude && self.descendants.as_ref().is_some_and(Vec::is_empty)
     }
 
-    /// The narrow workspace and candidate address set when bounded to at most `max` addresses.
     pub fn narrow_addresses(&self, max: usize) -> Option<(&str, &[String])> {
         let list = (!self.exclude).then_some(self.descendants.as_deref())??;
         (list.len() <= max).then_some((self.workspace.as_str(), list))

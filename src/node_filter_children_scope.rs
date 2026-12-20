@@ -16,15 +16,18 @@ pub(super) async fn parents_in(
     match_archived: bool,
     scope: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>> {
+    let aliases = super::super::has_aliases(client, workspace).await?;
     let targets: Vec<String> = scope.iter().cloned().collect();
-    let alias_rows = client
-        .query(
-            "SELECT address FROM joppa.object_aliases WHERE workspace = $1 AND target = ANY($2::text[])",
-            &[&workspace, &targets],
-        )
-        .await?;
     let mut parent_keys = targets;
-    parent_keys.extend(alias_rows.iter().map(|r| r.get::<_, String>(0)));
+    if aliases {
+        let alias_rows = client
+            .query(
+                "SELECT address FROM joppa.object_aliases WHERE workspace = $1 AND target = ANY($2::text[])",
+                &[&workspace, &parent_keys],
+            )
+            .await?;
+        parent_keys.extend(alias_rows.iter().map(|r| r.get::<_, String>(0)));
+    }
     let present = if match_archived { "TRUE" } else { "o.present" };
     let bound = match needs_child_scope(child) {
         true => {
@@ -48,10 +51,9 @@ pub(super) async fn parents_in(
     if bound.is_empty() {
         return Ok(BTreeSet::new());
     }
+    let (sel, join) = parent_alias_parts(aliases, "o");
     let query = format!(
-        "SELECT DISTINCT COALESCE(a.target, o.parent)
-         FROM joppa.objects o
-         LEFT JOIN joppa.object_aliases a ON a.workspace = o.workspace AND a.address = o.parent
+        "SELECT DISTINCT {sel} FROM joppa.objects o {join}
          WHERE o.workspace = $1 AND {present} AND o.parent = ANY($10::text[]) AND {}",
         bound.clause(2)
     );
@@ -76,12 +78,12 @@ pub(super) async fn kids_in(
     match_archived: bool,
     scope: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>> {
+    let aliases = super::super::has_aliases(client, workspace).await?;
     let ids: Vec<String> = scope.iter().cloned().collect();
     let child_present = if allow_archived { "TRUE" } else { "c.present" };
+    let (sel, join) = parent_alias_parts(aliases, "c");
     let map_sql = format!(
-        "SELECT c.address, COALESCE(a.target, c.parent)
-         FROM joppa.objects c
-         LEFT JOIN joppa.object_aliases a ON a.workspace = c.workspace AND a.address = c.parent
+        "SELECT c.address, {sel} FROM joppa.objects c {join}
          WHERE c.workspace = $1 AND {child_present} AND c.parent IS NOT NULL AND c.address = ANY($2::text[])"
     );
     let rows = client.query(&map_sql, &[&workspace, &ids]).await?;
@@ -174,23 +176,37 @@ pub(super) async fn kids_all(
     if bound.is_empty() {
         return Ok(BTreeSet::new());
     }
+    let aliases = super::super::has_aliases(client, workspace).await?;
     let child = if allow_archived { "TRUE" } else { "c.present" };
     let present = if match_archived { "TRUE" } else { "o.present" };
-    let query = format!(
-        "WITH p AS MATERIALIZED (
-            SELECT o.address FROM joppa.objects o
-            WHERE o.workspace = $1 AND {present} AND {}
-         ), keys(key) AS (
-            SELECT p.address FROM p
-            UNION
-            SELECT a.address FROM p
-            JOIN joppa.object_aliases a ON a.workspace = $1 AND a.target = p.address
-         )
-         SELECT c.address FROM joppa.objects c
-         JOIN keys k ON c.parent = k.key
-         WHERE c.workspace = $1 AND {child}",
-        bound.clause(2)
-    );
+    let query = if aliases {
+        format!(
+            "WITH p AS MATERIALIZED (
+                SELECT o.address FROM joppa.objects o
+                WHERE o.workspace = $1 AND {present} AND {}
+             ), keys(key) AS (
+                SELECT p.address FROM p
+                UNION
+                SELECT a.address FROM p
+                JOIN joppa.object_aliases a ON a.workspace = $1 AND a.target = p.address
+             )
+             SELECT c.address FROM joppa.objects c
+             JOIN keys k ON c.parent = k.key
+             WHERE c.workspace = $1 AND {child}",
+            bound.clause(2)
+        )
+    } else {
+        format!(
+            "WITH p AS MATERIALIZED (
+                SELECT o.address FROM joppa.objects o
+                WHERE o.workspace = $1 AND {present} AND {}
+             )
+             SELECT c.address FROM joppa.objects c
+             JOIN p ON c.parent = p.address
+             WHERE c.workspace = $1 AND {child}",
+            bound.clause(2)
+        )
+    };
     let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
     params.extend(bound.params());
     let rows = client.query(&query, &params).await?;
@@ -206,11 +222,11 @@ pub(super) async fn parents_all(
     match_archived: bool,
 ) -> Result<BTreeSet<String>> {
     let bound = Box::pin(sql::plain(client, workspace, child, false, sub_allow)).await?;
+    let aliases = super::super::has_aliases(client, workspace).await?;
     let present = if match_archived { "TRUE" } else { "o.present" };
+    let (sel, join) = parent_alias_parts(aliases, "o");
     let query = format!(
-        "SELECT DISTINCT COALESCE(a.target, o.parent)
-         FROM joppa.objects o
-         LEFT JOIN joppa.object_aliases a ON a.workspace = o.workspace AND a.address = o.parent
+        "SELECT DISTINCT {sel} FROM joppa.objects o {join}
          WHERE o.workspace = $1 AND {present} AND o.parent IS NOT NULL AND {}",
         bound.clause(2)
     );
@@ -218,4 +234,17 @@ pub(super) async fn parents_all(
     params.extend(bound.params());
     let rows = client.query(&query, &params).await?;
     Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
+fn parent_alias_parts(aliases: bool, alias: &str) -> (String, String) {
+    if aliases {
+        (
+            format!("COALESCE(a.target, {alias}.parent)"),
+            format!(
+                "LEFT JOIN joppa.object_aliases a ON a.workspace = {alias}.workspace AND a.address = {alias}.parent"
+            ),
+        )
+    } else {
+        (format!("{alias}.parent"), String::new())
+    }
 }

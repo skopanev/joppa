@@ -7,13 +7,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
 
+/// True when `workspace` holds at least one alias row, cached once per read snapshot.
+pub(crate) async fn has_aliases(client: &impl GenericClient, workspace: &str) -> Result<bool> {
+    let key = format!("has_aliases {workspace}");
+    super::memo::kept(key, async {
+        let sql = "SELECT EXISTS(SELECT 1 FROM joppa.object_aliases WHERE workspace=$1)";
+        Ok(client.query_one(sql, &[&workspace]).await?.get(0))
+    })
+    .await
+}
+
 /// Build the subtree walk SQL with literal `c.present` (for `Index Only Scan` on
-/// `objects_children`) or all versions (`objects_all_children`), using `split_part(address,':',1)`
-/// so the index covers `kind` without heap fetches.
-fn walk_sql(archived: bool, has_roots: bool) -> String {
+/// `objects_children`) or all versions (`objects_all_children`), skipping the alias join
+/// when the workspace has no aliases.
+fn walk_sql(archived: bool, has_roots: bool, aliases: bool) -> String {
     let live = if archived { "" } else { " AND c.present" };
-    let (head, anchor, d, exp, k) = if has_roots {
-        (
+    let (head, anchor, d, exp, k) = match (has_roots, aliases) {
+        (true, true) => (
             "node(address) AS (SELECT COALESCE(t.target,p) FROM unnest($2::text[]) p LEFT JOIN joppa.object_aliases t ON t.workspace=$1 AND t.address=p), ",
             format!(
                 "SELECT c.address,1 FROM node n LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=n.address CROSS JOIN LATERAL (VALUES (n.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key{live} WHERE k.key IS NOT NULL"
@@ -21,9 +31,17 @@ fn walk_sql(archived: bool, has_roots: bool) -> String {
             "$3",
             "$4",
             "$5",
-        )
-    } else {
-        (
+        ),
+        (true, false) => (
+            "",
+            format!(
+                "SELECT c.address,1 FROM joppa.objects c WHERE c.workspace=$1 AND c.parent=ANY($2::text[]){live}"
+            ),
+            "$3",
+            "$4",
+            "$5",
+        ),
+        (false, _) => (
             "",
             format!(
                 "SELECT c.address,1 FROM joppa.objects c WHERE c.workspace=$1 AND c.parent IS NULL{live}"
@@ -31,10 +49,19 @@ fn walk_sql(archived: bool, has_roots: bool) -> String {
             "$2",
             "$3",
             "$4",
+        ),
+    };
+    let step = if aliases {
+        format!(
+            "SELECT c.address,s.depth+1 FROM sub s LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key{live} WHERE k.key IS NOT NULL AND ({d}::int IS NULL OR s.depth<{d}) AND ({exp}::text[] IS NULL OR split_part(s.address,':',1)=ANY({exp}::text[]))"
+        )
+    } else {
+        format!(
+            "SELECT c.address,s.depth+1 FROM sub s JOIN joppa.objects c ON c.workspace=$1 AND c.parent=s.address{live} WHERE ({d}::int IS NULL OR s.depth<{d}) AND ({exp}::text[] IS NULL OR split_part(s.address,':',1)=ANY({exp}::text[]))"
         )
     };
     format!(
-        "WITH RECURSIVE {head}sub(address,depth) AS ({anchor} UNION SELECT c.address,s.depth+1 FROM sub s LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key{live} WHERE k.key IS NOT NULL AND ({d}::int IS NULL OR s.depth<{d}) AND ({exp}::text[] IS NULL OR split_part(s.address,':',1)=ANY({exp}::text[]))) SELECT DISTINCT address FROM sub WHERE {k}::text[] IS NULL OR split_part(address,':',1)=ANY({k}::text[])"
+        "WITH RECURSIVE {head}sub(address,depth) AS ({anchor} UNION {step}) SELECT DISTINCT address FROM sub WHERE {k}::text[] IS NULL OR split_part(address,':',1)=ANY({k}::text[])"
     )
 }
 
@@ -92,10 +119,11 @@ pub(super) async fn walk(
         .clone()
         .or_else(|| tier_kinds(filter.tiers.as_deref()));
     let expand = expand(client, workspace, kinds.as_deref(), archived).await?;
+    let aliases = has_aliases(client, workspace).await?;
     let depth = filter.depth;
     let key = format!("walk {workspace} {roots:?} {depth:?} {archived} {expand:?} {kinds:?}");
     let read = async {
-        let sql = walk_sql(archived, roots.is_some());
+        let sql = walk_sql(archived, roots.is_some(), aliases);
         let rows = match &roots {
             Some(roots) => {
                 let params: [&(dyn ToSql + Sync); 5] = [&workspace, roots, &depth, &expand, &kinds];
@@ -187,40 +215,32 @@ fn items(
     Ok(Some(raw))
 }
 
+fn one_or_many(mut values: Vec<String>) -> (Option<String>, Option<Vec<String>>) {
+    match values.len() {
+        1 => (values.pop(), None),
+        _ => (None, Some(values)),
+    }
+}
+
 /// Parse `parent` into single `parent` (including `*`) or 2+ `parents`.
 pub(super) fn parents(a: &Value) -> Result<(Option<String>, Option<Vec<String>>)> {
-    let Some(mut values) = items(a, "parent", false, true)? else {
+    let Some(values) = items(a, "parent", false, true)? else {
         return Ok((None, None));
     };
     if values.iter().any(|v| v == "*") {
         return Ok((Some("*".to_owned()), None));
     }
-    if values.len() == 1 {
-        return Ok((values.pop(), None));
-    }
-    Ok((None, Some(values)))
+    Ok(one_or_many(values))
 }
 
 /// Parse `owner` into single `owner` or 2+ `owners`.
 pub(super) fn owners(a: &Value) -> Result<(Option<String>, Option<Vec<String>>)> {
-    let Some(mut values) = items(a, "owner", false, false)? else {
-        return Ok((None, None));
-    };
-    if values.len() == 1 {
-        return Ok((values.pop(), None));
-    }
-    Ok((None, Some(values)))
+    Ok(items(a, "owner", false, false)?.map_or((None, None), one_or_many))
 }
 
 /// Parse `assignee` into single `assignee` (`""` = unassigned) or 2+ `assignees`.
 pub(super) fn assignees(a: &Value) -> Result<(Option<String>, Option<Vec<String>>)> {
-    let Some(mut values) = items(a, "assignee", true, false)? else {
-        return Ok((None, None));
-    };
-    if values.len() == 1 {
-        return Ok((values.pop(), None));
-    }
-    Ok((None, Some(values)))
+    Ok(items(a, "assignee", true, false)?.map_or((None, None), one_or_many))
 }
 
 #[cfg(test)]

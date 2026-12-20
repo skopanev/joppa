@@ -56,7 +56,7 @@ async fn eight_tiers_with_one_child_filter_run_its_sql_one_time() -> Result<()> 
         .await?
         .map_err(anyhow::Error::msg)?;
     assert_eq!(addrs(&reply), vec!["ac:ac1", "ac:a", "ac:ac2"]);
-    let parents = calls(&conn, "SELECT DISTINCT COALESCE(a.target, o.parent)%").await?;
+    let parents = calls(&conn, "SELECT DISTINCT %o.parent%FROM joppa.objects o%").await?;
     ensure!(parents == 1, "expected 1 parents query, got {parents}");
     let edges = calls(&conn, "WITH types AS (%depends_on%").await?;
     ensure!(

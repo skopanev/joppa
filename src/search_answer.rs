@@ -34,32 +34,19 @@ pub(super) async fn answer(
     let snapshot: Option<String> = state.get(2);
     // The node filters keep the same objects in the counts and in each candidate list.
     let bound = match within {
-        super::Within::Filter(filter) => match snapshot {
-            Some(snap) => {
-                crate::node_filter::memo::scoped_at(
-                    home,
-                    snap,
-                    Box::pin(crate::node_filter::bind(
-                        &*tx,
-                        home,
-                        filter,
-                        false,
-                        flags.all_versions,
-                    )),
-                )
-                .await?
+        super::Within::Filter(filter) => {
+            let run = Box::pin(crate::node_filter::bind(
+                &*tx,
+                home,
+                filter,
+                false,
+                flags.all_versions,
+            ));
+            match snapshot {
+                Some(snap) => crate::node_filter::memo::scoped_at(home, snap, run).await?,
+                None => run.await?,
             }
-            None => {
-                Box::pin(crate::node_filter::bind(
-                    &*tx,
-                    home,
-                    filter,
-                    false,
-                    flags.all_versions,
-                ))
-                .await?
-            }
-        },
+        }
         super::Within::Addresses(addresses) => {
             crate::node_filter::Bound::within(home, addresses.to_vec())
         }
@@ -73,7 +60,8 @@ pub(super) async fn answer(
     let t_words = std::time::Instant::now();
     let rows = candidates::words(&tx, scope, query, flags.all_versions, &bound).await?;
     let words_ms = t_words.elapsed().as_millis();
-    if semantic == "exact_match" && !rows.iter().any(|row| row.get::<_, bool>(4)) {
+    let named = rows.iter().any(|hit| hit.exact);
+    if semantic == "exact_match" && !named {
         return Ok(None);
     }
     // The MCP reply gives no index counters, so it does not count them (ac:5za7xuyp).
@@ -84,31 +72,40 @@ pub(super) async fn answer(
     if semantic == "ready" && embedded < total {
         semantic = "pending";
     }
-    for (rank, row) in rows.iter().enumerate() {
-        let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
-        let is_exact: bool = row.get(4);
+    let mut archived = std::collections::HashSet::<(String, String)>::new();
+    for (rank, hit) in rows.into_iter().enumerate() {
+        if hit.present == Some(false) {
+            archived.insert((
+                hit.workspace.clone(),
+                format!("{}:{}", hit.kind, hit.local_id),
+            ));
+        }
+        let key: Key = (hit.workspace, hit.kind, hit.local_id, hit.rev);
         scores.insert(
             key.clone(),
-            if is_exact {
+            if hit.exact {
                 1.0
             } else {
                 1.0 / (61.0 + rank as f64)
             },
         );
-        titles.insert(key.clone(), row.get(6));
-        exact.insert(key, (is_exact, row.get(5)));
+        titles.insert(key.clone(), hit.title);
+        exact.insert(key, (hit.exact, hit.item));
     }
     let t_nearest = std::time::Instant::now();
+    let mut vector_only = std::collections::BTreeSet::<(String, String)>::new();
     if let Some(vector) = &vector {
         let rows = candidates::nearest(&tx, scope, vector, &bound).await?;
         for (rank, row) in rows.iter().enumerate() {
             let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
+            if flags.all_versions && !scores.contains_key(&key) {
+                vector_only.insert((key.0.clone(), format!("{}:{}", key.1, key.2)));
+            }
             *scores.entry(key).or_default() += 1.0 / (61.0 + rank as f64);
         }
     }
     let nearest_ms = t_nearest.elapsed().as_millis();
     // Word candidates carry their titles directly. Fetch titles only for vector-only candidates.
-    let named = rows.iter().any(|row| row.get::<_, bool>(4));
     if !named && query.trim().chars().count() >= 3 && !scores.is_empty() {
         let missing: Vec<Value> = scores
             .keys()
@@ -129,31 +126,37 @@ pub(super) async fn answer(
             }
         }
     }
-    // An archived object ranks below a live one of the same score.
-    let mut archived = std::collections::BTreeSet::<(String, String)>::new();
-    if flags.all_versions && !scores.is_empty() {
-        let (spaces, addresses): (Vec<&str>, Vec<String>) = scores
-            .keys()
-            .map(|(w, kind, id, _)| (w.as_str(), format!("{kind}:{id}")))
+    // An archived object ranks below a live one of the same score. Word hits carry presence
+    // already, so check `objects.present` only for vector-only hits.
+    if flags.all_versions && !vector_only.is_empty() {
+        let (spaces, addresses): (Vec<&str>, Vec<&str>) = vector_only
+            .iter()
+            .map(|(w, a)| (w.as_str(), a.as_str()))
             .unzip();
         let sql = "SELECT o.workspace,o.address FROM unnest($1::text[],$2::text[]) k(workspace,address) JOIN joppa.objects o ON o.workspace=k.workspace AND o.address=k.address WHERE NOT o.present";
         for row in tx.query(sql, &[&spaces, &addresses]).await? {
             archived.insert((row.get(0), row.get(1)));
         }
     }
-    let gone = |key: &Key| archived.contains(&(key.0.clone(), format!("{}:{}", key.1, key.2)));
-    let mut ranked = scores.into_iter().collect::<Vec<_>>();
+    let mut ranked: Vec<(Key, f64, bool)> = scores
+        .into_iter()
+        .map(|(key, score)| {
+            let gone = !archived.is_empty()
+                && archived.contains(&(key.0.clone(), format!("{}:{}", key.1, key.2)));
+            (key, score, gone)
+        })
+        .collect();
     // A copied item ID or an address names its object: the reply gives only the exact matches.
     if ranked
         .iter()
-        .any(|(key, _)| exact.get(key).is_some_and(|e| e.0))
+        .any(|(key, _, _)| exact.get(key).is_some_and(|e| e.0))
     {
-        ranked.retain(|(key, _)| exact.get(key).is_some_and(|e| e.0));
+        ranked.retain(|(key, _, _)| exact.get(key).is_some_and(|e| e.0));
     }
-    ranked.sort_by(|a, b| {
+    ranked.sort_unstable_by(|a, b| {
         (b.1.total_cmp(&a.1))
-            .then(gone(&a.0).cmp(&gone(&b.0)))
-            .then(a.0.cmp(&b.0))
+            .then(a.2.cmp(&b.2))
+            .then_with(|| a.0.cmp(&b.0))
     });
     let ranked_total = ranked.len();
     let next_cursor = (flags.offset + (limit as usize) < ranked_total)
@@ -162,7 +165,7 @@ pub(super) async fn answer(
         .into_iter()
         .skip(flags.offset)
         .take(limit as usize)
-        .map(|(key, score)| {
+        .map(|(key, score, _)| {
             let (is_exact, item) = exact.get(&key).copied().unwrap_or_default();
             let (workspace, kind, id, rev) = key;
             json!({"workspace":workspace,"kind":kind,"id":id,"rev":rev,"score":score,"exact":is_exact,"item":item})

@@ -9,6 +9,10 @@ use std::collections::BTreeSet;
 mod part01;
 #[path = "bind_and_search_speed_postgres/part02.rs"]
 mod part02;
+#[path = "bind_and_search_speed_postgres/part03.rs"]
+mod part03;
+#[path = "bind_and_search_speed_postgres/part04.rs"]
+mod part04;
 
 pub(crate) async fn db() -> Result<deadpool_postgres::Pool> {
     static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
