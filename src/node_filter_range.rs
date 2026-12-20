@@ -18,7 +18,7 @@ use tokio_postgres::types::ToSql;
 /// The most keys of `range`.
 const MOST: usize = 100;
 /// Candidate set limit for narrowing `range` by primary key before falling back to workspace memo.
-const SCOPE_LIMIT: usize = 8_000;
+const SCOPE_LIMIT: usize = 200;
 /// The refusal of a malformed `range`.
 const RANGE: &str = "range maps 1 to 100 data field names or dotted paths to at least one of gt, gte, lt and lte, all non-empty strings or all numbers, e.g. {\"due_date\":{\"gte\":\"2026-12-09\",\"lte\":\"2026-12-15\"}}";
 
@@ -129,8 +129,13 @@ async fn rows(
         sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
     }
     if let Some(kinds) = kinds {
-        params.push(kinds);
-        sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
+        if let [one] = kinds.as_slice() {
+            params.push(one);
+            sql.push_str(&format!(" AND o.kind=${}", params.len()));
+        } else {
+            params.push(kinds);
+            sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
+        }
     }
     for range in ranges {
         params.push(&range.path);

@@ -63,7 +63,7 @@ async fn done_and_green_rules_drive_blocked_across_all_reads() -> Result<()> {
 // test:0938ls1q
 #[tokio::test]
 #[ignore = "requires isolated JOPPA_TEST_DATABASE_URL"]
-async fn done_rule_refusals_and_archived_ac_still_blocks() -> Result<()> {
+async fn done_rule_refusals_and_archived_targets_unblock() -> Result<()> {
     let w = record_world::world(&[]).await?;
     setup_dep_schema(&w).await?;
 

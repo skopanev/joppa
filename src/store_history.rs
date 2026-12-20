@@ -67,13 +67,18 @@ async fn read(
     let page = s.limit + 1;
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&id, &low, &high, &page];
     params.extend(bound.params());
+    let open_join = if s.open {
+        " LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position"
+    } else {
+        ""
+    };
     let open_filter = if s.open {
         " AND m.position IS NULL"
     } else {
         ""
     };
-    // Prevent PostgreSQL from walking the whole position index backward for narrow target or under filters.
-    let order_by = if s.target.is_some() || s.under.is_some() {
+    // Prevent PostgreSQL from walking the whole position index backward for narrow target or small under sets.
+    let order_by = if bound.is_narrow() {
         format!("(e.position+0) {order}")
     } else {
         format!("e.position {order}")
@@ -81,7 +86,7 @@ async fn read(
     let rows = conn
         .query(
             &format!(
-                "SELECT e.position, e.recorded_at::text, e.actor, e.command::text, m.actor, m.marked_at::text, m.reason, m.nodes::text, e.alias, m.alias AS mark_alias FROM joppa.events e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND e.position<=$3{open_filter} AND {} ORDER BY {order_by} LIMIT $4",
+                "WITH page AS (SELECT e.position FROM joppa.event_index e{open_join} WHERE e.workspace=$1 AND e.position>$2 AND e.position<=$3{open_filter} AND {} ORDER BY {order_by} LIMIT $4) SELECT e.position, e.recorded_at::text, e.actor, e.command::text, m.actor, m.marked_at::text, m.reason, m.nodes::text, e.alias, m.alias AS mark_alias FROM page p JOIN joppa.events e ON e.workspace=$1 AND e.position=p.position LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position ORDER BY e.position {order}",
                 bound.clause(5)
             ),
             &params,
@@ -89,7 +94,7 @@ async fn read(
         .await?;
     let next_item: Option<i64> = conn
         .query_opt(
-            "SELECT e.position FROM joppa.events e WHERE e.workspace=$1 AND NOT EXISTS (SELECT 1 FROM joppa.history_marks m WHERE m.workspace=e.workspace AND m.position=e.position) ORDER BY e.position ASC LIMIT 1",
+            "SELECT e.position FROM joppa.event_index e WHERE e.workspace=$1 AND NOT EXISTS (SELECT 1 FROM joppa.history_marks m WHERE m.workspace=e.workspace AND m.position=e.position) ORDER BY e.position ASC LIMIT 1",
             &[&id],
         )
         .await?
@@ -102,7 +107,7 @@ async fn read(
         && s.under.is_none();
     let total: i64 = if s.open && unfiltered {
         conn.query_one(
-            "SELECT (SELECT count(*) FROM joppa.events WHERE workspace=$1 AND position>$2) - (SELECT count(*) FROM joppa.history_marks m WHERE m.workspace=$1 AND m.position>$2 AND EXISTS(SELECT 1 FROM joppa.events e WHERE e.workspace=m.workspace AND e.position=m.position))",
+            "SELECT (SELECT count(*) FROM joppa.event_index WHERE workspace=$1 AND position>$2) - (SELECT count(*) FROM joppa.history_marks m WHERE m.workspace=$1 AND m.position>$2 AND EXISTS(SELECT 1 FROM joppa.event_index e WHERE e.workspace=m.workspace AND e.position=m.position))",
             &[&id, &s.after],
         )
         .await?
@@ -112,12 +117,12 @@ async fn read(
         params.extend(bound.params());
         let total_sql = if s.open {
             format!(
-                "SELECT count(*) FROM joppa.events e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND m.position IS NULL AND {}",
+                "SELECT count(*) FROM joppa.event_index e LEFT JOIN joppa.history_marks m ON m.workspace=e.workspace AND m.position=e.position WHERE e.workspace=$1 AND e.position>$2 AND m.position IS NULL AND {}",
                 bound.clause(3)
             )
         } else {
             format!(
-                "SELECT count(*) FROM joppa.events e WHERE e.workspace=$1 AND e.position>$2 AND {}",
+                "SELECT count(*) FROM joppa.event_index e WHERE e.workspace=$1 AND e.position>$2 AND {}",
                 bound.clause(3)
             )
         };

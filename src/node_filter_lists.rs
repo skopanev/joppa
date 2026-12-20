@@ -7,35 +7,74 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
 
-/// The nodes within depth `$3` below any parent in `$2::text[]`, or below the top when `$2`
-/// is null. `$4` also walks below archived nodes. A child names its parent by its address or
-/// by an old alias of it, and a node without an alias adds no null key to the join.
-/// `$5` names the types that the walk expands (null: each type), and `$6` the types that it
-/// gives (null: each type).
-pub(super) const WALK: &str = "WITH RECURSIVE node(address) AS (
-        SELECT COALESCE(t.target,p) FROM unnest($2::text[]) p
-            LEFT JOIN joppa.object_aliases t ON t.workspace=$1 AND t.address=p
-    ), sub(address,kind,depth) AS (
-        SELECT c.address,c.kind,1 FROM joppa.objects c
-            WHERE $2::text[] IS NULL AND c.workspace=$1 AND c.parent IS NULL AND (c.present OR $4)
-        UNION
-        SELECT c.address,c.kind,1 FROM node n
-            LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=n.address
-            CROSS JOIN LATERAL (VALUES (n.address),(a.address)) k(key)
-            JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key AND (c.present OR $4)
-            WHERE k.key IS NOT NULL
-        UNION
-        SELECT c.address,c.kind,s.depth+1 FROM sub s
-            LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address
-            CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key)
-            JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key AND (c.present OR $4)
-            WHERE k.key IS NOT NULL AND ($3::int IS NULL OR s.depth<$3)
-                AND ($5::text[] IS NULL OR s.kind=ANY($5::text[]))
-    ) SELECT DISTINCT address FROM sub WHERE $6::text[] IS NULL OR kind=ANY($6::text[])";
+/// Build the subtree walk SQL with literal `c.present` (for `Index Only Scan` on
+/// `objects_children`) or all versions (`objects_all_children`), using `split_part(address,':',1)`
+/// so the index covers `kind` without heap fetches.
+fn walk_sql(archived: bool, has_roots: bool) -> String {
+    let live = if archived { "" } else { " AND c.present" };
+    let (head, anchor, d, exp, k) = if has_roots {
+        (
+            "node(address) AS (SELECT COALESCE(t.target,p) FROM unnest($2::text[]) p LEFT JOIN joppa.object_aliases t ON t.workspace=$1 AND t.address=p), ",
+            format!(
+                "SELECT c.address,1 FROM node n LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=n.address CROSS JOIN LATERAL (VALUES (n.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key{live} WHERE k.key IS NOT NULL"
+            ),
+            "$3",
+            "$4",
+            "$5",
+        )
+    } else {
+        (
+            "",
+            format!(
+                "SELECT c.address,1 FROM joppa.objects c WHERE c.workspace=$1 AND c.parent IS NULL{live}"
+            ),
+            "$2",
+            "$3",
+            "$4",
+        )
+    };
+    format!(
+        "WITH RECURSIVE {head}sub(address,depth) AS ({anchor} UNION SELECT c.address,s.depth+1 FROM sub s LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key) JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key{live} WHERE k.key IS NOT NULL AND ({d}::int IS NULL OR s.depth<{d}) AND ({exp}::text[] IS NULL OR split_part(s.address,':',1)=ANY({exp}::text[]))) SELECT DISTINCT address FROM sub WHERE {k}::text[] IS NULL OR split_part(address,':',1)=ANY({k}::text[])"
+    )
+}
+
+/// Union of `kinds` across all tiers when every tier narrows `kinds`.
+pub(super) fn tier_kinds(tiers: Option<&[NodeFilter]>) -> Option<Vec<String>> {
+    let tiers = tiers?;
+    let mut out = BTreeSet::new();
+    for tier in tiers {
+        out.extend(clause_kinds(tier)?);
+    }
+    (!out.is_empty()).then(|| out.into_iter().collect())
+}
+
+fn clause_kinds(f: &NodeFilter) -> Option<BTreeSet<String>> {
+    if let Some(kinds) = &f.kinds {
+        return Some(kinds.iter().cloned().collect());
+    }
+    if let Some(branches) = &f.any_of {
+        let mut union = BTreeSet::new();
+        for branch in branches {
+            union.extend(clause_kinds(branch)?);
+        }
+        return Some(union);
+    }
+    let clauses = f.all_of.as_ref()?;
+    let mut inter: Option<BTreeSet<String>> = None;
+    for clause in clauses {
+        if let Some(k) = clause_kinds(clause) {
+            inter = Some(match inter {
+                None => k,
+                Some(prev) => prev.intersection(&k).cloned().collect(),
+            });
+        }
+    }
+    inter
+}
 
 /// The nodes of the walk of `filter`, one time for each read, or None when the filter
-/// names no parent and no depth. With `kind`, the walk gives only the nodes of those types,
-/// and expands only the types that can be an ancestor of them (`expand`).
+/// names no parent and no depth. With `kind` (or inferred tier kinds), the walk gives only
+/// those types and expands only their schema ancestors (`expand`).
 pub(super) async fn walk(
     client: &impl GenericClient,
     workspace: &str,
@@ -48,14 +87,25 @@ pub(super) async fn walk(
         (Some("*") | None, None) => None,
         (Some(parent), None) => Some(vec![parent.to_owned()]),
     };
-    let kinds = &filter.kinds;
+    let kinds = filter
+        .kinds
+        .clone()
+        .or_else(|| tier_kinds(filter.tiers.as_deref()));
     let expand = expand(client, workspace, kinds.as_deref(), archived).await?;
     let depth = filter.depth;
     let key = format!("walk {workspace} {roots:?} {depth:?} {archived} {expand:?} {kinds:?}");
     let read = async {
-        let params: [&(dyn ToSql + Sync); 6] =
-            [&workspace, &roots, &depth, &archived, &expand, kinds];
-        let rows = client.query(WALK, &params).await?;
+        let sql = walk_sql(archived, roots.is_some());
+        let rows = match &roots {
+            Some(roots) => {
+                let params: [&(dyn ToSql + Sync); 5] = [&workspace, roots, &depth, &expand, &kinds];
+                client.query(&sql, &params).await?
+            }
+            None => {
+                let params: [&(dyn ToSql + Sync); 4] = [&workspace, &depth, &expand, &kinds];
+                client.query(&sql, &params).await?
+            }
+        };
         Ok(rows.iter().map(|row| row.get(0)).collect())
     };
     super::memo::cached(key, read).await.map(Some)

@@ -32,7 +32,9 @@ pub async fn bind(
     archived: bool,
 ) -> Result<Bound> {
     super::super::memo::scoped(Box::pin(async {
-        let key = format!("bind {workspace} {roots} {archived} {filter:?}");
+        let eff_roots =
+            roots && filter.parent.is_none() && filter.parents.is_none() && !filter.narrows();
+        let key = format!("bind {workspace} {eff_roots} {archived} {filter:?}");
         super::super::memo::kept(
             key,
             Box::pin(async {
@@ -155,7 +157,10 @@ pub(super) async fn rank(
     outer: &Bound,
 ) -> Result<(Vec<String>, Ranks)> {
     let present = if archived { "TRUE" } else { "o.present" };
-    let all = addresses(client, workspace, present, outer).await?;
+    let all = match exact_set(outer) {
+        Some(list) => list,
+        None => addresses(client, workspace, present, outer).await?,
+    };
     let mut remaining: BTreeSet<String> = all.iter().cloned().collect();
     let mut ranks: BTreeMap<String, usize> = BTreeMap::new();
     let mut rest = None;
@@ -218,4 +223,20 @@ fn set_only(bound: &Bound, outer: &Bound) -> bool {
         && (f.owner.is_none() || f.owner == o.owner)
         && assignee
         && (bound.data.is_none() || bound.data == outer.data)
+}
+
+/// Return `outer`'s address set directly when `walk()` already enforced presence and `kinds`
+/// and no additional SQL clause (`data`, `status`, `owner`, `assignee`, `roots`) remains.
+fn exact_set(outer: &Bound) -> Option<Vec<String>> {
+    let f = &outer.filter;
+    let walked =
+        f.parent.as_deref().is_some_and(|p| p != "*") || f.parents.is_some() || f.depth.is_some();
+    let ready = walked
+        && !outer.exclude
+        && !outer.roots
+        && f.statuses.is_none()
+        && f.owner.is_none()
+        && f.assignee.as_deref().is_none_or(str::is_empty)
+        && outer.data.is_none();
+    ready.then(|| outer.descendants.clone()).flatten()
 }

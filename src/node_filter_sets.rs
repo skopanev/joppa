@@ -114,8 +114,13 @@ pub(crate) async fn addresses(
         sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
     }
     if let Some(kinds) = &kinds {
-        params.push(kinds);
-        sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
+        if let [one] = *kinds {
+            params.push(one);
+            sql.push_str(&format!(" AND o.kind=${}", params.len()));
+        } else {
+            params.push(kinds);
+            sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
+        }
     }
     let mut each = vec![];
     for probes in groups {

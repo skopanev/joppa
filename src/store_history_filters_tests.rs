@@ -18,7 +18,7 @@ fn bound() -> Bound {
 fn an_unset_filter_tests_only_its_null_parameter() {
     let sql = bound().clause(6);
     assert!(
-        !sql.contains("event_raw_address") && !sql.contains("e.alias"),
+        !sql.contains("raw_address") && !sql.contains("e.alias"),
         "{sql}"
     );
     for n in 6..=12 {
@@ -38,16 +38,21 @@ fn each_set_filter_reads_the_expression_of_its_index() {
     };
     let sql = b.clause(4);
     assert!(sql.contains("(e.alias=$4)"), "{sql}");
-    assert!(sql.contains("(e.command->>'op'=$5)"), "{sql}");
+    assert!(sql.contains("(e.op=$5)"), "{sql}");
+    assert!(sql.contains("(e.raw_kind=$6)"), "{sql}");
     assert!(
-        sql.contains("(split_part(joppa.event_raw_address(e.command),':',1)=$6)"),
-        "{sql}"
-    );
-    assert!(
-        sql.contains("(joppa.event_raw_address(e.command)=ANY($9::text[]))"),
+        sql.contains("(e.raw_address IS NOT NULL AND e.raw_address=ANY($9::text[]))"),
         "{sql}"
     );
     assert!(sql.contains("($10::text[] IS NULL)"), "{sql}");
+    assert!(b.is_narrow());
+    assert!(
+        !Bound {
+            under: Some((0..65).map(|i| format!("ac:a{i}")).collect()),
+            ..bound()
+        }
+        .is_narrow()
+    );
     // An alias that changes the type adds its exceptions to the kind filter.
     let aliased = Bound {
         kind: Some("ac".into()),

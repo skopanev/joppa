@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 const MAX_WORKSPACES: usize = 16;
 const MAX_SNAPSHOTS: usize = 2;
-const MAX_ENTRIES: usize = 128;
+const MAX_ENTRIES: usize = 512;
 
 pub(super) type Entry = Arc<dyn Any + Send + Sync>;
 type FlightKey = (String, String, String);

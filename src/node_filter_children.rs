@@ -16,7 +16,7 @@ mod scope;
 
 const MAX_LEVELS: usize = 2;
 /// Candidate set limit for narrowing child and parent lookups before using workspace memo.
-const SCOPE_LIMIT: usize = 1_500;
+const SCOPE_LIMIT: usize = 200;
 
 /// The direct-child and direct-parent filters of one node filter.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -36,9 +36,8 @@ pub(super) struct Scope {
     pub under: Option<String>,
 }
 
-/// The raw target address of an event before alias resolution, as `history_entry::address`
-/// gives it (migrations/083_speed_fixes.sql). Indexes on it serve `kind`, `target` and `under`.
-const RAW: &str = "joppa.event_raw_address(e.command)";
+/// Maximum subtree address count that still uses `(e.position+0)` instead of position order.
+const NARROW_UNDER: usize = 64;
 
 /// The History filters with the addresses that their aliases add. Each filter that is set adds
 /// one indexable condition, and an unset filter adds only a test of its null parameter.
@@ -57,16 +56,21 @@ pub(super) struct Bound {
 }
 
 impl Bound {
-    /// The conditions of the entry filters, on the parameters `$first` to `$first+6`.
+    /// True when the filter targets a small address set that benefits from `event_index_address`.
+    pub(super) fn is_narrow(&self) -> bool {
+        self.target.is_some() || self.under.as_ref().is_some_and(|u| u.len() <= NARROW_UNDER)
+    }
+
+    /// The conditions of the entry filters on `joppa.event_index e`, on `$first` to `$first+6`.
     pub(super) fn clause(&self, first: usize) -> String {
         let [a, o, k, ka, kx, t, u] = std::array::from_fn(|i| format!("${}", first + i));
         // The aliases that change the type are rare: without them the kind filter reads its
         // index alone.
         let aliased = self.added.is_some() || self.excluded.is_some();
         let kind = match aliased {
-            false => format!("split_part({RAW},':',1)={k}"),
+            false => format!("e.raw_kind={k}"),
             true => format!(
-                "((split_part({RAW},':',1)={k} AND NOT {RAW}=ANY(COALESCE({kx}::text[],'{{}}'))) OR {RAW}=ANY(COALESCE({ka}::text[],'{{}}')))"
+                "((e.raw_kind={k} AND NOT e.raw_address=ANY(COALESCE({kx}::text[],'{{}}'))) OR (e.raw_address IS NOT NULL AND e.raw_address=ANY(COALESCE({ka}::text[],'{{}}'))))"
             ),
         };
         let pick = |on: bool, when: String, unset: String| if on { when } else { unset };
@@ -78,7 +82,7 @@ impl Bound {
             ),
             pick(
                 self.op.is_some(),
-                format!("e.command->>'op'={o}"),
+                format!("e.op={o}"),
                 format!("{o}::text IS NULL"),
             ),
             pick(self.kind.is_some(), kind, format!("{k}::text IS NULL")),
@@ -89,12 +93,12 @@ impl Bound {
             ),
             pick(
                 self.target.is_some(),
-                format!("{RAW}=ANY({t}::text[])"),
+                format!("e.raw_address IS NOT NULL AND e.raw_address=ANY({t}::text[])"),
                 format!("{t}::text[] IS NULL"),
             ),
             pick(
                 self.under.is_some(),
-                format!("{RAW}=ANY({u}::text[])"),
+                format!("e.raw_address IS NOT NULL AND e.raw_address=ANY({u}::text[])"),
                 format!("{u}::text[] IS NULL"),
             ),
         ];
@@ -175,6 +179,7 @@ const UNDER_TREE: &str = "WITH RECURSIVE root(key) AS (
             LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=s.address
             CROSS JOIN LATERAL (VALUES (s.address),(a.address)) k(key)
             JOIN joppa.objects c ON c.workspace=$1 AND c.parent=k.key
+            WHERE k.key IS NOT NULL
     ) SELECT address FROM sub
     UNION SELECT a.address FROM joppa.object_aliases a JOIN sub ON a.workspace=$1 AND a.target=sub.address";
 

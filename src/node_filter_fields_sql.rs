@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
 use tokio_postgres::types::ToSql;
 
-const SCOPE_LIMIT: usize = 8_000;
+const SCOPE_LIMIT: usize = 200;
 
 /// Cached `changed` address lookup via `joppa.field_changes`.
 pub(super) async fn changed(

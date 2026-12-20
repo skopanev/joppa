@@ -131,6 +131,7 @@ async fn migrate_once(pool: &Pool) -> Result<()> {
         include_str!("../migrations/091_drop_revision_vectors.sql"),
         include_str!("../migrations/092_unordered_ref_set_and_speed.sql"),
         include_str!("../migrations/093_search_and_report_speed.sql"),
+        include_str!("../migrations/094_event_index.sql"),
     ] {
         tx.batch_execute(sql).await?;
     }

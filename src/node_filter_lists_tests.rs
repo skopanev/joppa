@@ -36,3 +36,25 @@ fn a_walk_expands_only_the_types_that_can_be_an_ancestor_of_the_read_types() {
     assert_eq!(all(&["ac", "note"]), None);
     assert_eq!(all(&["gone"]), None);
 }
+
+#[test]
+fn tier_kinds_infers_union_when_every_tier_narrows_kind() {
+    let parse = |v: Value| crate::node_filter::NodeFilter::parse(&v).unwrap();
+    let f1 = parse(json!({
+        "tiers": [
+            {"kind": "ac", "data": {"stage": "todo"}},
+            {"any_of": [{"kind": "ac"}, {"kind": "task"}]}
+        ]
+    }));
+    assert_eq!(
+        super::tier_kinds(f1.tiers.as_deref()),
+        Some(kinds(&["ac", "task"]))
+    );
+    let f2 = parse(json!({
+        "tiers": [
+            {"kind": "ac"},
+            {"data": {"stage": "todo"}}
+        ]
+    }));
+    assert_eq!(super::tier_kinds(f2.tiers.as_deref()), None);
+}
