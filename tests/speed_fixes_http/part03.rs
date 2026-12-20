@@ -126,11 +126,12 @@ async fn slow_mcp_and_http_requests_log_one_redacted_line_above_500ms() -> Resul
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // Make provider take 560 ms (>= 500 ms) so both MCP joppa_search and HTTP /search log once.
+    // Make provider take 560 ms (>= 500 ms) on distinct uncached prompts so MCP and HTTP both log once.
     fake.delay_ms.store(560, Ordering::SeqCst);
-    let secret = "top_secret_search_phrase_9911";
-    let _ = world::mcp(&root, "bot", "joppa_search", json!({"workspace": &ws, "query": secret})).await?;
-    let _ = world::http_search(&root, "bot", &ws, &[("q", secret)]).await?;
+    let mcp_secret = "top_secret_mcp_phrase_9911";
+    let http_secret = "top_secret_http_phrase_9912";
+    let _ = world::mcp(&root, "bot", "joppa_search", json!({"workspace": &ws, "query": mcp_secret})).await?;
+    let _ = world::http_search(&root, "bot", &ws, &[("q", http_secret)]).await?;
 
     let logs = std::fs::read_to_string(&log_path)?;
     let _ = std::fs::remove_file(&log_path);
@@ -155,7 +156,9 @@ async fn slow_mcp_and_http_requests_log_one_redacted_line_above_500ms() -> Resul
         "unexpected slow http lines: {logs}"
     );
     ensure!(
-        !logs.contains(secret) && !logs.contains(&world::token("bot")),
+        !logs.contains(mcp_secret)
+            && !logs.contains(http_secret)
+            && !logs.contains(&world::token("bot")),
         "slow log leaked query text or bearer token: {logs}"
     );
     Ok(())

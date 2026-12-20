@@ -141,14 +141,14 @@ async fn indexer_leaves_live_slots_and_breaker_fast_fails_queries_on_provider_ou
         .await?;
     ensure!(ok_vec.is_some(), "400 input faults must not open the breaker");
 
-    // Two 503 failures open the breaker: the third query returns None at once without calling HTTP!
+    // Two 503/timeout failures on uncached prompts open the breaker: the third skips HTTP at once!
     fake.down.store(true, Ordering::SeqCst);
     fake.delay_ms.store(2_000, Ordering::SeqCst);
-    for _ in 0..2 {
+    for probe in ["outage probe 1", "outage probe 2"] {
         let v = embedder
-            .embed_query("alpha question", Duration::from_millis(150))
+            .embed_query(probe, Duration::from_millis(150))
             .await?;
-        ensure!(v.is_none(), "expected timeout failure");
+        ensure!(v.is_none(), "expected timeout failure for {probe}");
     }
     let calls_before = fake.calls.load(Ordering::SeqCst);
     let t0 = Instant::now();
@@ -178,7 +178,7 @@ async fn indexer_leaves_live_slots_and_breaker_fast_fails_queries_on_provider_ou
     fake.delay_ms.store(0, Ordering::SeqCst);
     embedder.embed(&["alpha recovery".to_owned()]).await?;
     let recovered = embedder
-        .embed_query("alpha question", Duration::from_secs(2))
+        .embed_query("recovery probe", Duration::from_secs(2))
         .await?;
     ensure!(recovered.is_some(), "a successful embed must close the breaker");
     Ok(())
