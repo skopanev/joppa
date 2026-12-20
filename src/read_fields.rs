@@ -149,9 +149,12 @@ pub fn list_needs(fields: Option<&[String]>) -> CardNeeds {
     needs
 }
 
-/// Refuse old text fields (`description`, `contract`) and detail keys not accepted by `known`.
+/// Refuse old text fields (`description`, `contract`), `group_by` keys, and unknown detail keys.
 pub fn check_fields(fields: &[String], known: impl Fn(&str) -> bool) -> Result<()> {
     for field in fields {
+        if field.starts_with("parent.") || field.starts_with("ancestor:") {
+            bail!("{field} is a group_by key, use group_by or tiers with has_parent");
+        }
         let head = head(field);
         let text = field.strip_prefix("data.").map_or(head, self::head);
         if let Some(old) = crate::body_migration::OLD_FIELDS

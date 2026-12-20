@@ -66,6 +66,14 @@ fn parse_refuses_bad_clauses() {
         refusal(json!([7])),
         "order must be a string or a list of strings"
     );
+    assert_eq!(
+        refusal(json!("parent.data.priority")),
+        "parent.data.priority is a group_by key, use group_by or tiers with has_parent"
+    );
+    assert_eq!(
+        refusal(json!("ancestor:requirement desc")),
+        "ancestor:requirement is a group_by key, use group_by or tiers with has_parent"
+    );
 }
 
 #[test]

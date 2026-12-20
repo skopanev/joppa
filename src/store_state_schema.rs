@@ -20,7 +20,7 @@ const REVISION_KEYS: [&str; 6] = [
 /// The keys of a type that no stored projection reads: the board look, the text limits of a
 /// save, the done rule of the dependency facts, which a read computes, and the archive gate,
 /// which only a later archive reads.
-const TYPE_KEYS: [&str; 9] = [
+const TYPE_KEYS: [&str; 10] = [
     "title",
     "question",
     "color",
@@ -30,6 +30,7 @@ const TYPE_KEYS: [&str; 9] = [
     "title_preview_length",
     "done",
     "archive_gate",
+    "reset_rules",
 ];
 
 /// The keys of a typed field rule that only future writes or board cards read.

@@ -1,5 +1,5 @@
-Save a raw incoming signal as an Inbox item: the type with inbox: true, parent:null. Preserve its original text and language.
-After analysis, put the lasting content into a Source and into REQ and AC nodes, and give them related edges. Then archive the Inbox item with archive_object.
+Save a raw incoming signal as an Inbox item: any root type with inbox: true, parent: null. Preserve its original text and language.
+After analysis, put the lasting content into a Source and into REQ and AC nodes, then save the Inbox item once with data.status "processed" and its full related edge list so it stays linked from those nodes and visible in search. Reserve archive_object for duplicates or retired items. Note that note_status accepts one Inbox type, so use data.status or data_none across multiple types.
 A Source records an owner decision, a specification or an external standard at a fixed version. When the schema defines ac.sources, set data.sources on every AC. Do not copy sources to the REQ.
 Keep comments (op note) for discussion. A comment is not an Inbox item and not a Source.
 Before work, read the Memory nodes (guide, process, rule, lesson) for your project and role. Save each verified lesson there as a lesson node.

@@ -176,6 +176,14 @@ Set `fields` on a type to give a data field its type:
   field without it. `board` is true or false: `board is true or false, not "yes"`.
 - The MCP tree does not give `board`. A `set_tree_schema` over MCP that omits `board` on a
   field keeps the stored value of that field of that type. `board: false` clears it.
+- `reset_on_change` on a field decides whether editing it resets test results and `contract_hash`. `reset_rules` on a type decides when editing trigger fields resets one or more field values.
+- A type can define up to 10 `reset_rules`: `[{"on": ["title", "body", "sources"], "set": {"stage": "to_decide", "approved_revision": null, "assignee": null}, "force": false}]`.
+  When an update changes any trigger in `on` (1 to 10 unique names: `title`, `body`, `parent`,
+  `relations`, `relations.<key>`, `contract`, `assignee`, or another field or reference of the
+  same type), the server applies each entry in `set` (1 to 20 own fields or `assignee`, using
+  `null` to clear) and lists reset field names in `reset` on the write reply. With `force: false`
+  (default), an explicit change to a target field in the same save wins. With `force: true`, the
+  reset always applies.
 
 ## Computed fields
 

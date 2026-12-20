@@ -97,6 +97,7 @@ fn schema_supports_custom_grouping_without_a_capability() {
             done: None,
             archive_gate: None,
             reset_on_change: None,
+            reset_rules: vec![],
             parent_gate: None,
             title: "Initiative".into(),
             role: "group".into(),

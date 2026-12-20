@@ -56,7 +56,8 @@ Ask for facts needed to formulate or verify the affected requirement.
 Missing facts can prevent work. They do not prevent someone from recording an Inbox item.
 
 After analysis, put the lasting content into a Source and into REQ and AC nodes.
-Link the Inbox item to them, then archive it with `archive_object`.
+Save the Inbox item once with `data.status: "processed"` and its full `relations.related` edge list so it disappears from the default Inbox queue while remaining linked from those nodes and searchable.
+Reserve `archive_object` for duplicates or retired items.
 A Source is an owner decision, a specification or an external standard with a fixed version.
 Each AC names its Sources. A comment (`op: "note"`) is discussion, not a Source.
 

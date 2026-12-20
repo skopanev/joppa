@@ -57,6 +57,9 @@ fn operation(result: &mut Value, rev: u32) {
     if result["object"]["address"].is_string() && result["object"]["revision"].is_number() {
         out.insert("address".into(), result["object"]["address"].clone());
         out.insert("revision".into(), result["object"]["revision"].clone());
+        if let Some(reset) = result["object"].get("reset").filter(|v| !v.is_null()) {
+            out.insert("reset".into(), reset.clone());
+        }
     } else if result["v2_object"]["address"].is_string() {
         out.insert("address".into(), result["v2_object"]["address"].clone());
         out.insert("revision".into(), result["v2_object"]["revision"].clone());

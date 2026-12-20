@@ -91,6 +91,10 @@ pub fn paths(a: &Value, name: &str) -> Result<Option<Vec<Vec<String>>>> {
     let path = |key: &String| -> Result<Vec<String>> {
         let path: Vec<String> = key.split('.').map(str::to_owned).collect();
         ensure!(path.iter().all(|s| field_name(s)), refusal());
+        ensure!(
+            path[0] != "relations" || path.len() == 2,
+            "relations path in {name} must be relations.<key>"
+        );
         Ok(path)
     };
     keys.iter().map(path).collect::<Result<_>>().map(Some)
@@ -139,6 +143,7 @@ pub(super) async fn narrow(
     if tests.is_empty() {
         return Ok(kept);
     }
+    check_relations(client, workspace, &tests).await?;
     let within: Option<Vec<&String>> = kept.only().or(outer_within).map(|set| set.iter().collect());
     if within.as_ref().is_some_and(Vec::is_empty) {
         return Ok(kept.keep(BTreeSet::new()));
@@ -150,6 +155,15 @@ pub(super) async fn narrow(
         sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
     }
     for (path, empty) in &tests {
+        if path.len() == 2 && path[0] == "relations" {
+            params.push(&path[1]);
+            let not = if *empty { "NOT " } else { "" };
+            sql.push_str(&format!(
+                " AND {not}EXISTS (SELECT 1 FROM joppa.object_links l LEFT JOIN joppa.object_aliases a ON a.workspace=l.workspace AND a.address=l.target JOIN joppa.objects t ON t.workspace=l.workspace AND t.address=COALESCE(a.target,l.target) WHERE l.workspace=o.workspace AND l.relation=${}::text AND l.source=o.address AND (t.present OR $2))",
+                params.len()
+            ));
+            continue;
+        }
         params.push(*path);
         let value = format!(
             "{} #> ${}::text[]",
@@ -171,6 +185,40 @@ const COMMON: &str =
     "o.workspace=$1 AND (o.present OR $2) AND ($3::text[] IS NULL OR o.kind=ANY($3::text[]))";
 /// The values of an empty field.
 const NONE: &str = "'null'::jsonb,'\"\"'::jsonb,'[]'::jsonb,'{}'::jsonb";
+
+/// Refuse any `relations.<key>` path that names a key absent from the workspace relation registry.
+async fn check_relations(
+    client: &impl GenericClient,
+    workspace: &str,
+    tests: &[(&Vec<String>, bool)],
+) -> Result<()> {
+    let keys: Vec<&str> = tests
+        .iter()
+        .filter(|(p, _)| p.len() == 2 && p[0] == "relations")
+        .map(|(p, _)| p[1].as_str())
+        .collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let memo_key = format!("rel_keys {workspace}");
+    let allowed: BTreeSet<String> = super::memo::kept(memo_key, async {
+        let sql = "SELECT (value->'relations')::text FROM joppa.state_revisions WHERE workspace=$1 AND section='tree_schema' AND key='' AND revision=(SELECT (state->'tree_schema'->-1->>'revision')::bigint FROM joppa.board_cache WHERE workspace=$1)";
+        let row = client.query_opt(sql, &[&workspace]).await?;
+        let text = row.and_then(|r| r.get::<_, Option<String>>(0));
+        match text {
+            Some(raw) => {
+                let map: std::collections::BTreeMap<String, Value> = serde_json::from_str(&raw)?;
+                Ok(map.into_keys().collect())
+            }
+            None => Ok(crate::relations::system().into_keys().collect()),
+        }
+    })
+    .await?;
+    for key in keys {
+        ensure!(allowed.contains(key), "unknown link relation");
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 #[path = "node_filter_fields_tests.rs"]

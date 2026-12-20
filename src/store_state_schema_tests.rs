@@ -28,7 +28,7 @@ fn a_schema_write_of_the_look_and_the_limits_keeps_the_projection() {
     let before = workspace(1, task(json!({})), json!({}));
     let look = json!({"title": "Work", "color": "#aa0000", "badge": "W", "title_size": 2,
         "field_max_length": 2048, "title_preview_length": 300, "question": "What?",
-        "done": {"stage": "done"}});
+        "done": {"stage": "done"}, "reset_rules": [{"on": ["body"], "set": {"assignee": null}}]});
     let after = workspace(2, task(look), json!({"priorities": ["high", "low"]}));
     assert!(projection_schema_same(&after, &before).unwrap());
 }

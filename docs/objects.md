@@ -47,6 +47,7 @@ Each type can define a `question`. Read it from `joppa_tree`. The title and body
 answer the question of its type. A save does not send the question, and the server does not check the answer.
 
 The workspace schema gives the types, parents, required fields, status rules and test rules.
+`reset_on_change` controls whether editing a field resets test results, while type-level `reset_rules` reset one or more own fields (or `assignee`) when listed trigger fields change and report `reset` in the write reply.
 See [the workspace schema](schema.md).
 
 ## Relations and comments, not object text
@@ -89,8 +90,10 @@ Keep the original text and language of the signal. A missing `data.status` means
 Analyze the Inbox item, then do these steps:
 
 1. Save the lasting content as a Source and as REQ and AC nodes.
-2. Give the Inbox item a `related` edge to each new node.
-3. Archive the Inbox item with `archive_object`.
+2. Save the Inbox item once with `data.status: "processed"` and its full `relations.related` edge list to each target node.
+3. Keep `archive_object` for duplicates or retired items, because archiving sets `present: false` and hides the node from default `related` lists and search.
+
+Processed Inbox items stay live (`present: true`). The board Inbox tab hides them by default until you check All, while linked criteria, search and counters keep seeing them. Do not edit other data fields (other than `owner` or `decision`) in the triage save or later, because any change to another data field resets `data.status` back to `unprocessed`. `note_status` filters only a single Inbox type. To query multiple Inbox types together (for example `kind: ["bug", "note"]`), filter with `data: {"status": "unprocessed"}` or `data_none: {"status": "processed"}`.
 
 A Source keeps the verbatim text and names its version. A Source can have a parent Source,
 for example a section of a specification. A changed Source gets a new revision.
@@ -245,7 +248,7 @@ and add `&node=ADDRESS` (an address or a public item ID) to pick one node in tha
   non-empty strings or all numbers, for example `{"due_date":{"gte":"2026-12-09","lte":"2026-12-15"}}`:
   a string compares as text in byte order, so a `YYYY-MM-DD` day compares as a date, and a
   missing, empty or other-typed value drops the node),
-  `empty`, `filled`, `has_child` and `no_child` (one child filter object or 1 to 10 child filter
+  `empty`, `filled` (field names, dotted data paths, or `relations.<key>` such as `relations.depends_on` for outgoing live edges), `has_child` and `no_child` (one child filter object or 1 to 10 child filter
   objects, for example `{"no_child":{"kind":"task","data_any":{"stage":["in_progress","done"]}}}`),
   `has_parent` and `no_parent` (the same form for the direct parent: `has_parent` keeps a node
   whose parent matches each filter, so a root never matches, and `no_parent` drops a node whose
@@ -253,11 +256,11 @@ and add `&node=ADDRESS` (an address or a public item ID) to pick one node in tha
   `{"kind":"task","has_parent":{"kind":"ac","data":{"stage":"to_implement"}}}`, at most 2 levels
   of tree filters together),
   `has_tests`, `comment_prefix`, `blocked`, `note_status` (`unprocessed` or
-  `processed`), `related_to`, `relations_of` (with `direction` `outgoing` or `incoming` and
+  `processed`, single Inbox type only, use `data.status` for multiple types), `related_to`, `relations_of` (with `direction` `outgoing` or `incoming` and
   `relation`), `in_relation`, `count`, `group_by` (1 to 3 keys: `kind`, `status`, `owner`,
   `assignee`, `<field>`, `data.<field>`, `parent.data.<field>` of the direct parent, or
-  `ancestor:<kind>` for the nearest ancestor of that type, null for none), `order` (`dependents desc,priority,age`),
-  `tiers` (1 to 10 filter maps), `all_versions`, `revision`, `history` and `comments_cursor`.
+  `ancestor:<kind>` for the nearest ancestor of that type, null for none, refused in `order` and `fields`), `order` (`dependents desc,priority,age`),
+  `tiers` (1 to 10 filter maps, each may contain `any_of` or `all_of`), `all_versions`, `revision`, `history` and `comments_cursor`.
 - `joppa_attach` attaches a 1-byte to 50-MiB file via one of `content` (UTF-8), `content_base64`,
   `url` (HTTPS GET) or `upload: true` (15-minute PUT URL), with optional `check_result` (`pass`
   or `fail`) and `valid_until` (`YYYY-MM-DD` UTC). `joppa_attachments` lists current files (and

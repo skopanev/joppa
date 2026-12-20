@@ -54,4 +54,15 @@ fn a_detail_key_on_a_list_and_an_older_text_field_stay_refused() {
             "use body instead of description; read joppa_help"
         );
     }
+    for bad in ["parent.data.priority", "ancestor:requirement"] {
+        let error = check_fields(&names(&[bad]), |_| true).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("{bad} is a group_by key, use group_by or tiers with has_parent")
+        );
+    }
+    check_fields(&names(&["parent", "parent_hash", "parent_changed"]), |_| {
+        false
+    })
+    .unwrap();
 }

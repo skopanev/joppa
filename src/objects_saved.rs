@@ -200,6 +200,8 @@ pub(crate) fn save_into(
     if w.body_migrated {
         crate::body_migration::to_body(&mut saved_data);
     }
+    let ctx = (parent.as_deref(), &relations);
+    w.last_reset = crate::field_reset_rule::apply(w, kind, old.as_ref(), ctx, &mut saved_data);
     let parent_hash = match commands::rule_applies(w, commands::PARENT_HASH, position) {
         true => stamp(
             w,

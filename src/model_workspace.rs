@@ -16,6 +16,9 @@ pub struct Workspace {
     /// The alias of the event that apply applies now (src/actor_alias.rs).
     #[serde(skip)]
     pub alias: Option<String>,
+    /// Fields reset by `types.<kind>.reset_rules` during the last `save_object` call.
+    #[serde(skip)]
+    pub last_reset: Vec<String>,
     /// The first journal position of each replay rule (joppa.replay_epochs). A replay
     /// gives older events the meaning that they had when they were written.
     #[serde(skip)]

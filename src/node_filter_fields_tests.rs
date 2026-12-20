@@ -45,11 +45,22 @@ fn changed_refuses_a_malformed_filter() {
 
 #[test]
 fn empty_and_filled_take_field_names_and_dotted_paths() {
-    let a = json!({"empty": ["sources", "delivery.state"], "filled": "tags"});
+    let a =
+        json!({"empty": ["sources", "delivery.state", "relations.depends_on"], "filled": "tags"});
     let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let want = vec![path(&["sources"]), path(&["delivery", "state"])];
+    let want = vec![
+        path(&["sources"]),
+        path(&["delivery", "state"]),
+        path(&["relations", "depends_on"]),
+    ];
     assert_eq!(paths(&a, "empty").unwrap(), Some(want));
     assert_eq!(paths(&a, "filled").unwrap(), Some(vec![path(&["tags"])]));
+    for bad in [json!(["relations"]), json!(["relations.depends_on.to"])] {
+        let refusal = paths(&json!({"empty": bad}), "empty")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(refusal, "relations path in empty must be relations.<key>");
+    }
     // HTTP sends a JSON list or keys separated by commas.
     let text = json!({"empty": "[\"sources\"]", "filled": "sources,a.b"});
     assert_eq!(

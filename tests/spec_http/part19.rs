@@ -25,7 +25,7 @@ async fn an_agent_archives_a_signal_and_keeps_its_related_requirement_link() -> 
             &w,
             bot,
             "joppa_objects",
-            json!({"workspace":w.ws,"address":address,"all_versions":true}),
+            json!({"workspace":w.ws,"address":address,"all_versions":true,"fields":["present","relations","relation_groups"]}),
         )
         .await?;
         ensure!(result["isError"] != true, "{result}");

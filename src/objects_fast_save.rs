@@ -62,5 +62,6 @@ pub fn unchanged_in_place(
             w.objects.remove(&key);
         }
     }
+    w.last_reset.clear();
     Ok(!changed)
 }

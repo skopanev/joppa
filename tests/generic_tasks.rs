@@ -66,6 +66,7 @@ fn configured() -> World {
                 done: None,
                 archive_gate: None,
                 reset_on_change: None,
+                reset_rules: vec![],
                 title: kind.into(),
                 role: role.into(),
                 root,

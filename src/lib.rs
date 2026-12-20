@@ -19,6 +19,7 @@ pub mod digest_hex;
 pub mod embeddings;
 pub mod embeddings_limit;
 pub mod field_limit;
+pub mod field_reset_rule;
 pub mod field_types;
 pub mod file_list;
 pub mod filter_dimensions;

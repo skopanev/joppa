@@ -2,6 +2,14 @@
 //! claim migration and the operations that lock the workspaces of remote links.
 use super::*;
 
+/// Attach any fields auto-reset by `types.<kind>.reset_rules` onto a saved-object reply.
+pub(super) fn attach_reset(state: &mut Workspace, saved: &mut Value) {
+    let reset = std::mem::take(&mut state.last_reset);
+    if !reset.is_empty() {
+        saved["reset"] = json!(reset);
+    }
+}
+
 /// Record canonical v2 address and revision metadata on an MCP write result.
 pub(super) fn stamp_v2(state: &Workspace, command: &Command, result: &mut Value) {
     match command {

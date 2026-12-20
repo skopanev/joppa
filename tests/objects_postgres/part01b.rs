@@ -164,6 +164,7 @@ async fn replay_concurrency_ids_and_schema_after_setup(
             field_max_length: None,
             done: None,
             archive_gate: None,
+            reset_rules: vec![],
             reset_on_change: None,
             parent_gate: None,
             title: "Initiative".into(),

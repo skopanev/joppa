@@ -152,7 +152,8 @@ pub(crate) async fn write(
                 let current=state.objects[&address].current();let revision=current.revision;
                 resolved["address"]=json!(address);resolved["saved_revision"]=json!(revision);
                 let mut saved = json!({"address":address,"revision":revision});
-                if let Some(parent)=current.parent.as_deref().and_then(|p| state.objects.get(crate::objects::resolve_address(&state,p))) { saved["parent_revision"]=json!(parent.current().revision); }
+                if let Some(p)=current.parent.as_deref().and_then(|p| state.objects.get(crate::objects::resolve_address(&state,p))) { saved["parent_revision"]=json!(p.current().revision); }
+                receipts::attach_reset(&mut state, &mut saved);
                 if !mcp && let Command::SaveObject(crate::commands::SaveObjectOp { kind, .. }) = &command
                     && let Some(q) = crate::objects::schema(&state).types[kind].question.as_ref() { saved["question"] = json!(q); }
                 if let Some(hint) = crate::ac_tests::draft_hint(&state, &address) { saved["tests_draft"] = json!(true); saved["hint"] = json!(hint); }

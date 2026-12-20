@@ -42,6 +42,7 @@ fn capabilities_under_custom_groups_use_normal_owner_rules() {
             done: None,
             archive_gate: None,
             reset_on_change: None,
+            reset_rules: vec![],
             parent_gate: None,
             title: "Initiative".into(),
             role: "group".into(),

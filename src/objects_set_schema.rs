@@ -69,6 +69,7 @@ pub fn set_schema(
         for (field, rule) in &t.fields {
             crate::field_types::validate_rule(field, rule)?;
         }
+        crate::field_reset_rule::validate(t)?;
         check_done_rule(t)?;
         archive_gate::check_rule(t)?;
         ensure!(

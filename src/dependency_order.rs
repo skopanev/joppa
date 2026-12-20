@@ -146,6 +146,9 @@ impl Order {
 
 /// The key of one order name.
 fn key(name: &str) -> Result<Key> {
+    if name.starts_with("parent.") || name.starts_with("ancestor:") {
+        bail!("{name} is a group_by key, use group_by or tiers with has_parent");
+    }
     Ok(match name {
         "dependents" => Key::Dependents,
         "blocked" => Key::Blocked,

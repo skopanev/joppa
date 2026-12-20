@@ -72,9 +72,9 @@ test('guide-teaches-reports-ac1: the guide teaches test nodes and records, not l
   const f = await fixture({});
   try {
     assert.equal((await f.page.goto(f.live.root + '/guide')).status(), 200);
-    // The three drawers under the hood stay closed, and the text outside them is short.
+    // The four drawers under the hood stay closed, and the text outside them is short.
     assert.deepEqual(await f.page.locator('details').evaluateAll(all => all.map(d => d.id + ' ' + d.open)),
-      ['default-tree false', 'data-reads false', 'before-implementation false']);
+      ['default-tree false', 'inbox-archive false', 'data-reads false', 'before-implementation false']);
     const visible = await f.page.evaluate(() => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const words = [];
@@ -100,6 +100,11 @@ test('guide-teaches-reports-ac1: the guide teaches test nodes and records, not l
     const dataReads = await f.page.locator('#data-reads').textContent();
     assert.match(dataReads, /POST \/api\/data/);
     assert.match(dataReads, /jpr_\.\.\./);
+    const inbox = await f.page.locator('#inbox-archive').textContent();
+    assert.match(inbox, /inbox: true/);
+    assert.match(inbox, /data\.status: "processed"/);
+    assert.match(inbox, /archive_object/);
+    assert.match(inbox, /restore_object/);
     assert.match(text, /Role guide/);
     assert.match(text, /Agent lesson/);
   } finally { await f.close(); }
