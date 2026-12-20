@@ -233,6 +233,12 @@ impl Bound {
     pub(super) fn is_empty(&self) -> bool {
         !self.exclude && self.descendants.as_ref().is_some_and(Vec::is_empty)
     }
+
+    /// The narrow workspace and candidate address set when bounded to at most `max` addresses.
+    pub fn narrow_addresses(&self, max: usize) -> Option<(&str, &[String])> {
+        let list = (!self.exclude).then_some(self.descendants.as_deref())??;
+        (list.len() <= max).then_some((self.workspace.as_str(), list))
+    }
 }
 
 static NONE: Option<String> = None;

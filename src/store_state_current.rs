@@ -46,6 +46,17 @@ pub(crate) async fn current(
     }
     let mut state: Workspace = serde_json::from_value(value)?;
     sections.into(&mut state);
+    for row in client
+        .query(
+            "SELECT rule,first_position FROM joppa.replay_epochs WHERE workspace=$1",
+            &[&workspace],
+        )
+        .await?
+    {
+        state
+            .replay_epochs
+            .insert(row.get(0), row.get::<_, i64>(1) as u64);
+    }
     ensure!(
         !state.admin.is_empty(),
         "current projection is missing; run backfill-board"

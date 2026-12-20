@@ -37,6 +37,7 @@ fn make_obj(kind: &str, id: &str, present: bool, data: Value) -> Arc<Object> {
             present,
             contract: None,
             parent_hash: None,
+            ref_order: None,
         }],
     })
 }

@@ -183,7 +183,8 @@ Set `fields` on a type to give a data field its type:
   same type), the server applies each entry in `set` (1 to 20 own fields or `assignee`, using
   `null` to clear) and lists reset field names in `reset` on the write reply. With `force: false`
   (default), an explicit change to a target field in the same save wins. With `force: true`, the
-  reset always applies.
+  reset always applies. Multiple `references` triggers (such as `sources`) compare by resolved
+  target set and ignore array order, while `type: "list"` fields compare in order.
 
 ## Computed fields
 

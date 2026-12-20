@@ -78,9 +78,12 @@ pub(in crate::store) async fn update(
     let dirty = &seed;
     let downward = rules
         .values()
-        .flat_map(|kinds| kinds.values())
-        .any(|rule| rule.source() == "parent");
-    let reached = reach(&graph, state, previous, dirty, downward);
+        .flat_map(|k| k.values())
+        .any(|r| r.source() == "parent");
+    let cascade_above = rules.values().any(|k| {
+        k.values().any(|r| r.source() == "parent") && k.values().any(|r| r.source() != "parent")
+    });
+    let reached = reach(&graph, state, previous, dirty, (downward, cascade_above));
     if status {
         // Only the reached nodes, their links and their children read a tone.
         let mut read: BTreeSet<&str> = reached.iter().map(String::as_str).collect();
@@ -141,34 +144,21 @@ fn reach(
     state: &Workspace,
     previous: &Workspace,
     dirty: &BTreeSet<String>,
-    downward: bool,
+    (downward, cascade_above): (bool, bool),
 ) -> BTreeSet<String> {
     let mut set = dirty.clone();
     for address in dirty {
-        let linked = graph.linked.get(address.as_str()).into_iter().flatten();
-        set.extend(linked.map(|a| a.to_string()));
-        // An archived or removed node: the nodes that still link to it read it no longer.
-        set.extend(
-            graph
-                .linked_absent
-                .get(address.as_str())
-                .into_iter()
-                .flatten()
-                .map(|a| a.to_string()),
-        );
+        for map in [&graph.linked, &graph.linked_absent] {
+            for a in map.get(address.as_str()).into_iter().flatten() {
+                set.insert((*a).to_owned());
+            }
+        }
         if let Some(o) = previous.objects.get(address) {
             let targets = o.current().counted();
             set.extend(targets.map(|e| resolve_address(previous, &e.to).to_owned()));
         }
     }
-    let mut above = BTreeSet::new();
-    for address in &set {
-        for w in [state, previous] {
-            above.extend(ancestors(w, address));
-        }
-    }
-    set.extend(above);
-    if downward {
+    let walk_down = |set: &mut BTreeSet<String>| {
         let mut queue: Vec<String> = set.iter().cloned().collect();
         while let Some(address) = queue.pop() {
             for child in graph.children(&address) {
@@ -177,6 +167,19 @@ fn reach(
                 }
             }
         }
+    };
+    if downward && !cascade_above {
+        walk_down(&mut set);
+    }
+    let mut above = BTreeSet::new();
+    for address in &set {
+        for w in [state, previous] {
+            above.extend(ancestors(w, address));
+        }
+    }
+    set.extend(above);
+    if downward && cascade_above {
+        walk_down(&mut set);
     }
     set
 }

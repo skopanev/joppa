@@ -129,7 +129,7 @@ pub(crate) async fn write(
                 position += 1;
                 if position == 1 {
                     tx.execute("INSERT INTO joppa.workspaces(id) VALUES($1)", &[&workspace]).await?;
-                    super::start_replay_epochs(&*tx, &workspace).await?;
+                    super::start_replay_epochs(&*tx, &workspace, &mut state).await?;
                     reserve_name(&*tx, &workspace, &workspace).await?;
                 }
                 if let Command::UpdateWorkspace(crate::commands::UpdateWorkspaceOp { workspace_id: Some(name), .. }) = &command {

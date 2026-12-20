@@ -72,6 +72,26 @@ pub(super) async fn target_contract(
         .map(|r| (r.get(0), r.get(1), r.get(2))))
 }
 
+/// Batch version of `target_contract` for many target addresses in one remote workspace.
+pub(super) async fn target_contracts_batch(
+    client: &impl GenericClient,
+    workspace: &str,
+    targets: &[String],
+) -> Result<std::collections::BTreeMap<String, (i32, i32)>> {
+    let mut out = std::collections::BTreeMap::new();
+    if targets.is_empty() {
+        return Ok(out);
+    }
+    let sql = "SELECT k.asked,o.revision,CASE WHEN (o.document->'contract'->>0)::int=o.revision THEN (o.document->'contract'->>1)::int ELSE o.revision END
+        FROM unnest($2::text[]) k(asked)
+        LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=k.asked
+        JOIN joppa.objects o ON o.workspace=$1 AND o.present AND o.address=COALESCE(a.target,k.asked)";
+    for row in client.query(sql, &[&workspace, &targets]).await? {
+        out.insert(row.get(0), (row.get(1), row.get(2)));
+    }
+    Ok(out)
+}
+
 /// Check the links of a set_remote_links command before the write applies it.
 pub(super) async fn check_links(
     client: &impl GenericClient,

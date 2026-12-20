@@ -2,7 +2,7 @@
 use super::*;
 #[path = "objects_contract_view.rs"]
 mod contract_view;
-pub(crate) use contract_view::contract;
+pub(crate) use contract_view::contract_with;
 
 /// Apply the typed command of a saved document, or keep the document as an override.
 #[allow(clippy::too_many_arguments)]
@@ -173,6 +173,7 @@ pub fn reset_changed_at(
     let relations = commands::epoch_reached(w, commands::RELATIONS_RESET, position);
     // From the epoch of contract_only_reset, only a change of the contract of a document resets.
     let contracts = commands::epoch_reached(w, commands::CONTRACT_ONLY_RESET, position);
+    let unordered = commands::epoch_reached(w, commands::UNORDERED_REFERENCE_CONTRACT, position);
     let content = |links: &[ObjectLink]| -> Vec<ObjectLink> {
         links
             .iter()
@@ -221,10 +222,10 @@ pub fn reset_changed_at(
                     );
                     if contracts {
                         data = std::borrow::Cow::Owned(
-                            contract(w, &types, &o.kind, &data).into_owned(),
+                            contract_with(w, &types, &o.kind, &data, unordered).into_owned(),
                         );
                         old = std::borrow::Cow::Owned(
-                            contract(w, &types, &o.kind, &old).into_owned(),
+                            contract_with(w, &types, &o.kind, &old, unordered).into_owned(),
                         );
                     }
                     let (links, related) = edges(before, current);

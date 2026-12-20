@@ -4,7 +4,7 @@
 //! value (or removes it when `null`). With `force: false` (default), an explicit change to a
 //! target field in the same save keeps its new value. With `force: true`, the reset always applies.
 use crate::model::Workspace;
-use crate::objects::{Object, TreeType, contract, resolve_address, schema};
+use crate::objects::{Object, TreeType, contract_with, resolve_address, schema};
 use crate::relations::{Relations, edges_of};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -112,11 +112,18 @@ pub fn apply(
             "parent" => resolved(w, old_rev.parent.as_deref()) != resolved(w, parent),
             "relations" => old_rev.relations != *relations,
             "contract" => *contract_changed.get_or_insert_with(|| {
-                contract(w, &types, kind, &old_rev.data) != contract(w, &types, kind, &incoming)
+                contract_with(w, &types, kind, &old_rev.data, true)
+                    != contract_with(w, &types, kind, &incoming, true)
             }),
             other => match other.strip_prefix("relations.") {
                 Some(key) => !edges_of(&old_rev.relations, key).eq(edges_of(relations, key)),
-                None => value_of(&old_rev.data, other) != value_of(&incoming, other),
+                None => match tree_type.references.get(other).filter(|r| r.multiple) {
+                    Some(ref_rule) => {
+                        ref_set(w, &ref_rule.target, value_of(&old_rev.data, other))
+                            != ref_set(w, &ref_rule.target, value_of(&incoming, other))
+                    }
+                    None => value_of(&old_rev.data, other) != value_of(&incoming, other),
+                },
             },
         });
         if !triggered {
@@ -184,6 +191,31 @@ fn resolved<'a>(w: &'a Workspace, parent: Option<&'a str>) -> Option<&'a str> {
 
 fn value_of<'a>(data: &'a Value, field: &str) -> Option<&'a Value> {
     data.get(field).filter(|v| !v.is_null())
+}
+
+/// Canonical resolved address set of a `multiple: true` reference field, ignoring array order.
+fn ref_set(w: &Workspace, target: &str, value: Option<&Value>) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    let Some(value) = value else {
+        return set;
+    };
+    let mut push = |item: &Value| match item.as_str() {
+        Some(text) => {
+            let full = match text.contains(':') {
+                true => text.to_owned(),
+                false => format!("{target}:{text}"),
+            };
+            set.insert(resolve_address(w, &full).to_owned());
+        }
+        None => {
+            set.insert(item.to_string());
+        }
+    };
+    match value {
+        Value::Array(items) => items.iter().for_each(push),
+        other => push(other),
+    }
+    set
 }
 
 fn is_empty(value: &Value) -> bool {

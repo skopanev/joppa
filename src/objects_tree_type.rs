@@ -173,6 +173,9 @@ pub struct ObjectRevision {
     /// The contract hash of the parent when this revision was saved (parent_hash.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_hash: Option<String>,
+    /// Preserved pre-epoch array order of multiple-reference fields across quiet/reorder saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_order: Option<BTreeMap<String, Value>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

@@ -67,7 +67,11 @@ pub const OWN_REQUIREMENT_REVISIONS: &str = "own_requirement_revisions";
 /// in the new revision (parent_hash.rs). An older revision has no stamp in a replay.
 pub const PARENT_HASH: &str = "parent_hash";
 
-pub const REPLAY_RULES: [&str; 16] = [
+/// From this rule on, multiple reference fields in a document contract compare by resolved
+/// target set rather than array order, so reordering references resets neither PASS nor parent_hash.
+pub const UNORDERED_REFERENCE_CONTRACT: &str = "unordered_reference_contract";
+
+pub const REPLAY_RULES: [&str; 17] = [
     RESET_CHANGED,
     LIST_SAVE_RESET,
     HUMAN_MEMBERS,
@@ -84,6 +88,7 @@ pub const REPLAY_RULES: [&str; 16] = [
     CONTRACT_ONLY_RESET,
     OWN_REQUIREMENT_REVISIONS,
     PARENT_HASH,
+    UNORDERED_REFERENCE_CONTRACT,
 ];
 
 /// The workspace journal reached the epoch of the rule at `position`.

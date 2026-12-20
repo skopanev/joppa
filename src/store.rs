@@ -104,6 +104,7 @@ pub(in crate::store) use replay::schema_event;
 pub(super) async fn start_replay_epochs(
     client: &impl GenericClient,
     workspace: &str,
+    state: &mut Workspace,
 ) -> Result<()> {
     for rule in commands::REPLAY_RULES {
         client
@@ -112,6 +113,7 @@ pub(super) async fn start_replay_epochs(
                 &[&workspace, &rule],
             )
             .await?;
+        state.replay_epochs.insert(rule.to_owned(), 1);
     }
     Ok(())
 }

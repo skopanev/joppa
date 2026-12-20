@@ -186,10 +186,5 @@ async fn remote(conn: &Tx<'_>, workspace: &str, actor: &str, items: &mut [Value]
     for row in conn.query(sql, &[&workspace, &keys]).await? {
         stored.insert(row.get(0), serde_json::from_str(row.get(1))?);
     }
-    for item in items.iter_mut() {
-        let address = item["address"].as_str().unwrap_or_default();
-        let links = stored.get(address).cloned().unwrap_or_default();
-        crate::store::remote_status::decorate_with(conn, workspace, actor, item, links).await?;
-    }
-    Ok(())
+    crate::store::remote_status::decorate_many(conn, workspace, actor, items, &stored).await
 }

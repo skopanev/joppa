@@ -7,6 +7,11 @@ use anyhow::Result;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Row, Transaction};
 
+#[path = "search_titles.rs"]
+mod title_match;
+pub(super) use title_match::title_boost;
+use title_match::title_patterns;
+
 /// A revision row that the current document already covers is not a candidate. The join reads
 /// the primary keys of both tables, so the nearest query checks only the rows that it orders.
 const COVERED: &str = "EXISTS(SELECT 1 FROM joppa.objects o JOIN joppa.search_documents c ON c.workspace=o.workspace AND c.kind=o.kind AND c.local_id=o.local_id WHERE o.workspace=r.workspace AND o.address=r.address AND o.revision=r.revision)";
@@ -69,16 +74,43 @@ pub(super) async fn words(
     bound: &Bound,
 ) -> Result<Vec<Row>> {
     let (d, r) = (keep("d", 3, bound, 4), keep_rev(3, bound, 4));
+    let patterns = title_patterns(query);
+    let pat_start = 12;
+    let title_clause = |alias: &str| -> String {
+        patterns
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("lower({alias}.title) LIKE ${}::text", pat_start + i))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    };
     let terms = "(websearch_to_tsquery('simple',$2) || websearch_to_tsquery('english',$2) || websearch_to_tsquery('russian',$2))";
+    let doc_titles = if patterns.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,false,false,0::real,d.title FROM joppa.search_documents d
+      WHERE d.workspace=ANY($1) AND {d} AND ({})",
+            title_clause("d")
+        )
+    };
+    let rev_titles = if patterns.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "UNION ALL
+      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,0::real,r.title FROM joppa.search_revisions r
+      WHERE r.workspace=ANY($1) AND {r} AND ({}) AND NOT {COVERED}",
+            title_clause("r")
+        )
+    };
     let revisions = if all_versions {
         format!(
             "UNION ALL
       SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,ts_rank_cd(r.terms,{terms}),r.title FROM joppa.search_revisions r
       WHERE r.workspace=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}
-      UNION ALL
-      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,0::real,r.title FROM joppa.search_revisions r
-      WHERE r.workspace=ANY($1) AND {r} AND {} AND NOT {COVERED}",
-            title_match("r")
+      {rev_titles}"
         )
     } else {
         String::new()
@@ -103,14 +135,11 @@ pub(super) async fn words(
     } else {
         ""
     };
-    let titles = title_match("d");
     let sql = format!(
         "WITH matches AS (
       SELECT d.workspace,d.kind,d.local_id,-1 AS rev,false AS exact,false AS item,ts_rank_cd(d.terms,{terms}) AS rank,d.title AS title FROM joppa.search_documents d
       WHERE (d.workspace||'')=ANY($1) AND {d} AND d.terms @@ {terms}
-      UNION ALL
-      SELECT d.workspace,d.kind,d.local_id,-1,false,false,0::real,d.title FROM joppa.search_documents d
-      WHERE d.workspace=ANY($1) AND {d} AND {titles}
+      {doc_titles}
       {revisions}
       {exact_branches})
       SELECT workspace,kind,local_id,rev,bool_or(exact),bool_or(item),COALESCE(max(title),'') FROM matches GROUP BY workspace,kind,local_id,rev
@@ -119,21 +148,16 @@ pub(super) async fn words(
     if !all_versions {
         tx.batch_execute("SET LOCAL enable_seqscan = off").await?;
     }
-    let rows = tx
-        .query(&sql, &params(vec![&scope, &query], &bound.narrows(), bound))
-        .await;
+    let narrows = bound.narrows();
+    let mut args = params(vec![&scope, &query], &narrows, bound);
+    for pat in &patterns {
+        args.push(pat);
+    }
+    let rows = tx.query(&sql, &args).await;
     if !all_versions {
         let _ = tx.batch_execute("SET LOCAL enable_seqscan = on").await;
     }
     Ok(rows?)
-}
-
-/// A title of `alias` that holds the whole query, or one of its words with `/`, `:` or `_`,
-/// of 3 characters or more. Such a node is a candidate also when other words match nothing.
-fn title_match(alias: &str) -> String {
-    format!(
-        "char_length(trim($2))>=3 AND (strpos(lower({alias}.title),lower(trim($2)))>0 OR EXISTS(SELECT 1 FROM regexp_split_to_table(lower($2),'\\s+') t WHERE char_length(t)>=3 AND t ~ '[/:_]' AND strpos(lower({alias}.title),t)>0))"
-    )
 }
 
 /// The title of each key: the current document, else the revision.
@@ -147,31 +171,6 @@ pub(super) async fn titles(
       LEFT JOIN joppa.search_revisions r ON $2::boolean AND k.rev>=0 AND r.workspace=k.workspace AND r.address=k.kind||':'||k.id AND r.revision=k.rev", &[&keys, &all_versions]).await?)
 }
 
-/// The score that a title adds for `query`: 0.10 for the same text, 0.035 when it holds the
-/// query, 0.025 when it holds each word of 3 characters or more, or a word with `/`, `:` or
-/// `_`. Each stays below the 1.0 of an exact address or ID.
-pub(super) fn title_boost(title: &str, query: &str) -> f64 {
-    let (title, query) = (title.trim().to_lowercase(), query.trim().to_lowercase());
-    if query.chars().count() < 3 {
-        return 0.0;
-    }
-    if title == query {
-        return 0.10;
-    }
-    if title.contains(&query) {
-        return 0.035;
-    }
-    let words: Vec<&str> = query
-        .split_whitespace()
-        .filter(|w| w.chars().count() >= 3)
-        .collect();
-    let all = !words.is_empty() && words.iter().all(|w| title.contains(w));
-    let token = words
-        .iter()
-        .any(|w| w.contains(['/', ':', '_']) && title.contains(w));
-    if all || token { 0.025 } else { 0.0 }
-}
-
 /// The 100 nearest current-document vectors by cosine distance, nearest first.
 /// The query reads the HNSW index (`search_documents_embedding_hnsw`) with sequential and
 /// bitmap scans disabled so narrow filters keep the index. Historical revisions hold no
@@ -182,6 +181,29 @@ pub(super) async fn nearest(
     vector: &str,
     bound: &Bound,
 ) -> Result<Vec<Row>> {
+    // Narrow single-workspace filter sets rank directly by PK instead of walking the HNSW graph.
+    if scope.len() == 1
+        && let Some((ws, addrs)) = bound.narrow_addresses(500)
+        && ws == scope[0]
+    {
+        if addrs.is_empty() {
+            return Ok(vec![]);
+        }
+        let sql = format!(
+            "SELECT d.workspace,d.kind,d.local_id,-1 AS rev
+            FROM unnest($4::text[]) u(addr)
+            JOIN joppa.search_documents d
+              ON d.workspace=$1 AND d.kind=split_part(u.addr,':',1) AND d.local_id=substr(u.addr,strpos(u.addr,':')+1)
+            WHERE d.embedding IS NOT NULL AND d.embedding_profile=$2
+              AND EXISTS(SELECT 1 FROM joppa.objects o WHERE o.workspace=d.workspace AND o.address=u.addr AND {})
+            ORDER BY d.embedding <=> $3::text::vector,d.workspace,d.kind,d.local_id LIMIT 100",
+            bound.clause(5)
+        );
+        let addrs: Vec<&str> = addrs.iter().map(String::as_str).collect();
+        let mut args: Vec<&(dyn ToSql + Sync)> = vec![&ws, &PROFILE, &vector, &addrs];
+        args.extend(bound.params());
+        return Ok(tx.query(&sql, &args).await?);
+    }
     let d = keep("d", 4, bound, 5);
     tx.batch_execute(
         "SET LOCAL hnsw.ef_search = 100; SET LOCAL hnsw.iterative_scan = strict_order; SET LOCAL hnsw.max_scan_tuples = 1000000",

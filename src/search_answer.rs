@@ -14,7 +14,9 @@ pub(super) async fn answer(
     (query, within, limit, flags): (&str, super::Within<'_>, i64, Flags),
     vector: Option<String>,
     mut semantic: &'static str,
+    embed_ms: u128,
 ) -> Result<Option<Value>> {
+    let started = std::time::Instant::now();
     let home = &scope[0];
     let mut conn = pool.get().await?;
     let tx = conn
@@ -62,12 +64,15 @@ pub(super) async fn answer(
             crate::node_filter::Bound::within(home, addresses.to_vec())
         }
     };
+    let bind_ms = started.elapsed().as_millis();
     type Key = (String, String, String, i32);
     let mut scores = BTreeMap::<Key, f64>::new();
     let mut titles = BTreeMap::<Key, String>::new();
     // (exact ID or address, matched by item ID): a kept item ID is reported as queried.
     let mut exact = BTreeMap::<Key, (bool, bool)>::new();
+    let t_words = std::time::Instant::now();
     let rows = candidates::words(&tx, scope, query, flags.all_versions, &bound).await?;
+    let words_ms = t_words.elapsed().as_millis();
     if semantic == "exact_match" && !rows.iter().any(|row| row.get::<_, bool>(4)) {
         return Ok(None);
     }
@@ -93,6 +98,7 @@ pub(super) async fn answer(
         titles.insert(key.clone(), row.get(6));
         exact.insert(key, (is_exact, row.get(5)));
     }
+    let t_nearest = std::time::Instant::now();
     if let Some(vector) = &vector {
         let rows = candidates::nearest(&tx, scope, vector, &bound).await?;
         for (rank, row) in rows.iter().enumerate() {
@@ -100,6 +106,7 @@ pub(super) async fn answer(
             *scores.entry(key).or_default() += 1.0 / (61.0 + rank as f64);
         }
     }
+    let nearest_ms = t_nearest.elapsed().as_millis();
     // Word candidates carry their titles directly. Fetch titles only for vector-only candidates.
     let named = rows.iter().any(|row| row.get::<_, bool>(4));
     if !named && query.trim().chars().count() >= 3 && !scores.is_empty() {
@@ -209,6 +216,13 @@ pub(super) async fn answer(
         workspaces.push(tx.query_one(STATE, &[ws]).await?.get::<_, String>(0));
     }
     tx.commit().await?;
+    let total_ms = embed_ms + started.elapsed().as_millis();
+    if total_ms >= 200 {
+        eprintln!(
+            "joppa: span search workspace={home} semantic={semantic} all_versions={} embed_ms={embed_ms} bind_ms={bind_ms} words_ms={words_ms} nearest_ms={nearest_ms} total_ms={total_ms}",
+            flags.all_versions,
+        );
+    }
     Ok(Some(json!({
         "workspace": canonical,
         "position": position,

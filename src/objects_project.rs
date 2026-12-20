@@ -59,6 +59,8 @@ pub(in crate::store) async fn project(
         false
     };
     let source_changed = hydrate::source_changed(state, events);
+    let alias_targets: std::collections::BTreeSet<&str> =
+        state.object_aliases.values().map(String::as_str).collect();
     let mut pending = Pending::default();
     let mut sources: Vec<String> = vec![];
     for step in keys.chunks(PART) {
@@ -171,10 +173,7 @@ pub(in crate::store) async fn project(
                     }
                 }
             }
-            if !state
-                .object_aliases
-                .values()
-                .any(|target| target == address)
+            if !alias_targets.contains(address.as_str())
                 && !registered.contains(&(obj.kind.clone(), obj.id.clone()))
             {
                 ids.push(json!({"kind":obj.kind,"local_id":obj.id}));

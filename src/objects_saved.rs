@@ -209,6 +209,7 @@ pub(crate) fn save_into(
             old.as_ref(),
             (parent.as_deref(), &saved_data),
             sent.is_some(),
+            position,
         ),
         false => old.as_ref().and_then(|o| o.current().parent_hash.clone()),
     };
@@ -219,6 +220,7 @@ pub(crate) fn save_into(
         return Ok(false);
     }
     object.parent_override = document_parent(w, &key).is_none_or(|p| &p != parent);
+    let ref_order = carried_ref_order(w, kind, old.as_ref(), &saved_data, position);
     object.revisions.push(ObjectRevision {
         revision: revision + 1,
         schema_revision,
@@ -234,6 +236,7 @@ pub(crate) fn save_into(
         present: true,
         contract: None,
         parent_hash,
+        ref_order,
     });
     w.objects.insert(key.clone(), std::sync::Arc::new(object));
     crate::relations::validate(w, &key, &relations, &kept)?;

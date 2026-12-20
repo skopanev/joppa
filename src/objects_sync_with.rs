@@ -203,6 +203,7 @@ pub(crate) fn sync_with(
                     present: true,
                     contract,
                     parent_hash,
+                    ref_order: None,
                 });
         }
     }

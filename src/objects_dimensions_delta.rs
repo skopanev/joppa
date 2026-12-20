@@ -56,10 +56,11 @@ pub(in crate::store) async fn update(
         .map(|a| (a.as_str(), dims::effective_of(state, &dimensions, a)))
         .collect();
     let types = crate::objects::schema(state).types;
+    // Walk::tone reads statuses only for addresses inside `nodes`. Children outside use stored tones.
     let tested: Vec<String> = rows
         .kinds
         .iter()
-        .filter(|(_, k)| crate::manual_checks::reads_status(types.get(*k)))
+        .filter(|(a, k)| nodes.contains(*a) && crate::manual_checks::reads_status(types.get(*k)))
         .map(|(a, _)| a.clone())
         .collect();
     let (mut criteria, rules) = super::super::reports::criteria_and_rules(state, &tested)?;

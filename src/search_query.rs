@@ -140,13 +140,14 @@ async fn rank(
     // A query in the form of an ID or an address reads its exact matches first: a match
     // answers with no provider request.
     if exact_form(query)
-        && let Some(reply) = answer(pool, actor, scope, words, None, "exact_match").await?
+        && let Some(reply) = answer(pool, actor, scope, words, None, "exact_match", 0).await?
     {
         return Ok(reply);
     }
     let prompt = format!(
         "Instruct: Given a product question, retrieve product requirements and acceptance criteria that answer it.\nQuery: {query}"
     );
+    let t_embed = std::time::Instant::now();
     let (vector, semantic) = match embedder {
         Some(embedder) => match embedder.embed_query(&prompt, QUERY_EMBED_TIMEOUT).await? {
             Some(v) => (Some(embeddings::literal(&v)?), "ready"),
@@ -154,7 +155,8 @@ async fn rank(
         },
         None => (None, "not_configured"),
     };
-    let reply = answer(pool, actor, scope, words, vector, semantic).await?;
+    let embed_ms = t_embed.elapsed().as_millis();
+    let reply = answer(pool, actor, scope, words, vector, semantic, embed_ms).await?;
     reply.context("a search without the exact form always answers")
 }
 

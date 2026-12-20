@@ -26,6 +26,8 @@ pub struct StoredRevision {
     contract: Option<[u32; 2]>,
     #[serde(default)]
     parent_hash: Option<String>,
+    #[serde(default)]
+    ref_order: Option<std::collections::BTreeMap<String, Value>>,
 }
 
 impl From<StoredRevision> for ObjectRevision {
@@ -48,6 +50,7 @@ impl From<StoredRevision> for ObjectRevision {
             present: r.present,
             contract: r.contract,
             parent_hash: r.parent_hash,
+            ref_order: r.ref_order,
         }
     }
 }

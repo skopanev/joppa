@@ -129,6 +129,7 @@ async fn migrate_once(pool: &Pool) -> Result<()> {
         include_str!("../migrations/089_slow_query_indexes.sql"),
         include_str!("../migrations/090_embedding_diet.sql"),
         include_str!("../migrations/091_drop_revision_vectors.sql"),
+        include_str!("../migrations/092_unordered_ref_set_and_speed.sql"),
     ] {
         tx.batch_execute(sql).await?;
     }

@@ -91,6 +91,88 @@ pub(crate) async fn decorate_with(
     Ok(())
 }
 
+/// Batch version of `decorate_with` for multi-card reads: checks access once per unique remote
+/// workspace, loads all target contracts per workspace in one query, and caches child summaries.
+pub(crate) async fn decorate_many(
+    client: &impl GenericClient,
+    workspace: &str,
+    actor: &str,
+    items: &mut [Value],
+    stored: &std::collections::BTreeMap<String, crate::remote_links::RemoteLinks>,
+) -> Result<()> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut by_ws: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut child_ws: BTreeSet<String> = BTreeSet::new();
+    for item in items.iter() {
+        if let Some(addr) = item["address"].as_str()
+            && let Some(links) = stored.get(addr)
+        {
+            for link in &links.links {
+                by_ws
+                    .entry(link.workspace.clone())
+                    .or_default()
+                    .insert(link.target.clone());
+            }
+        }
+        if let Some(child) = item["document"]["data"]["workspace"].as_str() {
+            child_ws.insert(child.to_owned());
+        }
+    }
+    let mut readable: BTreeMap<String, bool> = BTreeMap::new();
+    let mut contracts: BTreeMap<(String, String), (i32, i32)> = BTreeMap::new();
+    for (ws, targets) in by_ws {
+        let ok = access::check(client, &ws, actor, false).await.is_ok();
+        readable.insert(ws.clone(), ok);
+        if ok {
+            let list: Vec<String> = targets.into_iter().collect();
+            for (asked, pair) in super::remote::target_contracts_batch(client, &ws, &list).await? {
+                contracts.insert((ws.clone(), asked), pair);
+            }
+        }
+    }
+    let mut children: BTreeMap<String, Value> = BTreeMap::new();
+    for child in child_ws {
+        let summary = child_summary(client, actor, &child).await?;
+        children.insert(child, summary);
+    }
+    for item in items.iter_mut() {
+        let addr = item["address"].as_str().unwrap_or_default();
+        let (rev, links) = stored
+            .get(addr)
+            .map_or((0, &[][..]), |s| (s.revision, s.links.as_slice()));
+        item["remote_links_revision"] = json!(rev);
+        let mut out = Vec::with_capacity(links.len());
+        let mut review = false;
+        for link in links {
+            let mut entry = json!(link);
+            let status = if !readable.get(&link.workspace).copied().unwrap_or(false) {
+                json!({"access":false,"present":null,"current_revision":null,"review_required":null})
+            } else if let Some(&(current, contract)) =
+                contracts.get(&(link.workspace.clone(), link.target.clone()))
+            {
+                let stale = link
+                    .revision
+                    .is_some_and(|r| i64::from(contract) > i64::from(r));
+                json!({"access":true,"present":true,"current_revision":current,"review_required":stale})
+            } else {
+                json!({"access":true,"present":false,"current_revision":null,"review_required":true})
+            };
+            review |= status["review_required"] == true;
+            entry["status"] = status;
+            out.push(entry);
+        }
+        item["remote_links"] = json!(out);
+        item["remote_review_required"] = json!(review);
+        if let Some(child) = item["document"]["data"]["workspace"].as_str()
+            && let Some(summary) = children.get(child)
+        {
+            item["child_workspace"] = summary.clone();
+        }
+        item["workspace_key"] = json!(workspace);
+    }
+    Ok(())
+}
+
 /// The rollup of a child workspace for this reader: display only, never evidence.
 pub(crate) async fn child_summary(
     client: &impl GenericClient,

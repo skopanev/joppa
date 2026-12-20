@@ -99,6 +99,7 @@ pub fn migrate(w: &mut Workspace, actor: &str, position: u64, at: &str) -> Resul
                 present: true,
                 contract: None,
                 parent_hash: None,
+                ref_order: None,
             };
             let node = Object {
                 kind: kind.clone(),

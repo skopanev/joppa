@@ -6,12 +6,14 @@
 use super::*;
 use std::borrow::Cow;
 
-/// The data of a document of `kind` without the parts that reset nothing.
-pub(crate) fn contract<'a>(
+/// The data of a document of `kind` without the parts that reset nothing, with optional
+/// unordered set comparison for `multiple: true` reference fields.
+pub(crate) fn contract_with<'a>(
     w: &Workspace,
     types: &BTreeMap<String, TreeType>,
     kind: &str,
     data: &'a Value,
+    unordered: bool,
 ) -> Cow<'a, Value> {
     let Some(map) = data.as_object() else {
         return Cow::Borrowed(data);
@@ -28,20 +30,22 @@ pub(crate) fn contract<'a>(
         if quiet(field) {
             continue;
         }
-        let source = t
-            .and_then(|t| t.references.get(field))
-            .filter(|r| types.get(&r.target).is_some_and(|target| target.source));
-        let value = match source {
-            Some(rule) => sources(w, &rule.target, value),
-            None => value.clone(),
+        let reference = t.and_then(|t| t.references.get(field));
+        let is_source =
+            reference.is_some_and(|r| types.get(&r.target).is_some_and(|target| target.source));
+        let value = match reference {
+            Some(rule) if is_source => sources(w, &rule.target, value, unordered && rule.multiple),
+            Some(rule) if unordered && rule.multiple => ref_set(w, &rule.target, value),
+            _ => value.clone(),
         };
         out.insert(field.clone(), value);
     }
     Cow::Owned(Value::Object(out))
 }
 
-/// Each source of a reference value as its title, body and live file hashes, in order.
-fn sources(w: &Workspace, target: &str, value: &Value) -> Value {
+/// Each source of a reference value as its title, body and live file hashes. When `unordered`
+/// is true, sort and deduplicate array entries so array order never alters the contract.
+fn sources(w: &Workspace, target: &str, value: &Value, unordered: bool) -> Value {
     let one = |text: &str| -> Value {
         let address = match text.contains(':') {
             true => text.to_owned(),
@@ -65,12 +69,44 @@ fn sources(w: &Workspace, target: &str, value: &Value) -> Value {
     };
     match value {
         Value::String(text) => one(text),
-        Value::Array(items) => Value::Array(
-            items
+        Value::Array(items) => {
+            let mut list: Vec<Value> = items
                 .iter()
                 .map(|i| i.as_str().map_or_else(|| i.clone(), one))
-                .collect(),
-        ),
+                .collect();
+            if unordered {
+                let mut keyed: Vec<(String, Value)> =
+                    list.into_iter().map(|v| (v.to_string(), v)).collect();
+                keyed.sort_by(|a, b| a.0.cmp(&b.0));
+                keyed.dedup_by(|a, b| a.0 == b.0);
+                list = keyed.into_iter().map(|(_, v)| v).collect();
+            }
+            Value::Array(list)
+        }
         other => other.clone(),
     }
+}
+
+/// Canonical sorted, deduplicated addresses of a `multiple: true` non-source reference array.
+fn ref_set(w: &Workspace, target: &str, value: &Value) -> Value {
+    let Value::Array(items) = value else {
+        return value.clone();
+    };
+    let mut keyed: Vec<(String, Value)> = items
+        .iter()
+        .map(|item| match item.as_str() {
+            Some(text) => {
+                let full = match text.contains(':') {
+                    true => text.to_owned(),
+                    false => format!("{target}:{text}"),
+                };
+                let resolved = resolve_address(w, &full).to_owned();
+                (resolved.clone(), Value::String(resolved))
+            }
+            None => (item.to_string(), item.clone()),
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.dedup_by(|a, b| a.0 == b.0);
+    Value::Array(keyed.into_iter().map(|(_, v)| v).collect())
 }

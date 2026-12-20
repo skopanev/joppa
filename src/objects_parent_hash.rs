@@ -33,7 +33,20 @@ pub fn contract_hash_of(w: &Workspace, o: &Object) -> Option<String> {
     if !o.current().present || compact && !t.source {
         return None;
     }
-    let contract = contract(w, &types, &o.kind, &o.current().data);
+    let curr = o.current();
+    let contract = if let Some(order) = &curr.ref_order {
+        let mut data = curr.data.clone();
+        if let Some(map) = data.as_object_mut() {
+            for (k, v) in order {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+        std::borrow::Cow::Owned(contract_with(w, &types, &o.kind, &data, false).into_owned())
+    } else {
+        let unordered =
+            commands::epoch_reached(w, commands::UNORDERED_REFERENCE_CONTRACT, curr.position);
+        contract_with(w, &types, &o.kind, &curr.data, unordered)
+    };
     let mut text = String::new();
     canonical(&contract, &mut text);
     let digest = Sha256::digest(text.as_bytes());
@@ -128,6 +141,7 @@ pub(crate) fn stamp(
     old: Option<&Object>,
     (parent, data): (Option<&str>, &Value),
     confirmed: bool,
+    position: u64,
 ) -> Option<String> {
     let current = || parent.and_then(|p| contract_hash(w, p));
     let Some(old) = old.map(|o| o.current()) else {
@@ -135,12 +149,57 @@ pub(crate) fn stamp(
     };
     let types = schema(w).types;
     let moved = old.parent.as_deref() != parent;
-    let rewritten = contract(w, &types, kind, data) != contract(w, &types, kind, &old.data);
+    let unordered = commands::rule_applies(w, commands::UNORDERED_REFERENCE_CONTRACT, position);
+    let rewritten = contract_with(w, &types, kind, data, unordered)
+        != contract_with(w, &types, kind, &old.data, unordered);
     if moved || rewritten || confirmed {
         current()
     } else {
         old.parent_hash.clone()
     }
+}
+
+/// Preserve pre-epoch array order of `multiple: true` references on quiet or reorder-only saves
+/// so existing child `parent_hash` bindings stay current without breaking on deploy or reorder.
+pub(crate) fn carried_ref_order(
+    w: &Workspace,
+    kind: &str,
+    old: Option<&Object>,
+    new_data: &Value,
+    position: u64,
+) -> Option<BTreeMap<String, Value>> {
+    if !commands::epoch_reached(w, commands::UNORDERED_REFERENCE_CONTRACT, position) {
+        return None;
+    }
+    let old = old.map(Object::current).filter(|r| r.present)?;
+    let pre_epoch = old.ref_order.is_some()
+        || !commands::epoch_reached(w, commands::UNORDERED_REFERENCE_CONTRACT, old.position);
+    if !pre_epoch {
+        return None;
+    }
+    let types = schema(w).types;
+    if contract_with(w, &types, kind, &old.data, true)
+        != contract_with(w, &types, kind, new_data, true)
+    {
+        return None;
+    }
+    if let Some(order) = &old.ref_order {
+        return Some(order.clone());
+    }
+    let t = types.get(kind)?;
+    let map: BTreeMap<String, Value> = t
+        .references
+        .iter()
+        .filter(|(_, r)| r.multiple)
+        .filter_map(|(field, _)| {
+            let v = old
+                .data
+                .get(field)
+                .filter(|v| v.as_array().is_some_and(|a| a.len() > 1))?;
+            Some((field.clone(), v.clone()))
+        })
+        .collect();
+    (!map.is_empty()).then_some(map)
 }
 
 /// Add to `changed` each object that names a changed source in a reference field: a new title,
