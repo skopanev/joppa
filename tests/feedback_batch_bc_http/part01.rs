@@ -143,7 +143,7 @@ async fn contract_only_reset_keeps_metadata_and_equal_source_and_honors_type_fla
     // Changing owner, assignee, stage, and swapping s1 -> equal s2 keeps ac:a green.
     w.command(
         &w.bot,
-        json!({"op": "save_object", "kind": "ac", "id": "a", "revision": 2, "parent": "requirement:r", "data": {"owner": "alex", "assignee": "crew/p1", "stage": "done", "sources": ["source:s2"]}, "reason": "Metadata and dedup source"}),
+        json!({"op": "save_object", "kind": "ac", "id": "a", "revision": 2, "parent": "requirement:r", "data": {"owner": "alex", "assignee": "team/p1", "stage": "done", "sources": ["source:s2"]}, "reason": "Metadata and dedup source"}),
     )
     .await?
     .map_err(anyhow::Error::msg)?;
@@ -304,7 +304,7 @@ async fn history_filters_by_alias_op_kind_and_target_include_aliases() -> Result
         &w,
         "joppa_batch",
         json!({
-            "alias": "crew/p1",
+            "alias": "team/p1",
             "request_id": "hist-p1-saves",
             "operations": [
                 {"command": {"op": "save_object", "kind": "domain", "id": "d", "revision": 0, "parent": null, "data": {"title": "D", "owner": "owner"}, "reason": "Create d"}},
@@ -329,7 +329,7 @@ async fn history_filters_by_alias_op_kind_and_target_include_aliases() -> Result
         )
         .await?;
 
-    let by_alias = ok(&w, "joppa_history", json!({"by_alias": "crew/p1"})).await?;
+    let by_alias = ok(&w, "joppa_history", json!({"by_alias": "team/p1"})).await?;
     ensure!(
         by_alias["total"] == 2 && by_alias["items"].as_array().map(Vec::len) == Some(2),
         "{by_alias}"

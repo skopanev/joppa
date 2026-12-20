@@ -310,7 +310,7 @@ code button. The code stays bound to the callback, the client and the PKCE verif
 
 Several agents of one person share the OAuth session of that person. Each MCP tool takes the
 argument `alias`, such as `p1`. The header `X-Joppa-Alias` gives the alias of every call of a
-session, and the argument wins. An alias has 1 to 40 letters, digits, `-`, `_`, `.` or `/`, such as `crew/p1`. A `/` does not start or end the alias or repeat.
+session, and the argument wins. An alias has 1 to 40 letters, digits, `-`, `_`, `.` or `/`, such as `team/p1`. A `/` does not start or end the alias or repeat.
 
 - The alias changes no access: the actor of the session keeps every right.
 - The journal stores it with each event (`joppa.events.alias`), and a History mark stores it too.

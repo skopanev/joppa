@@ -19,7 +19,7 @@ tokio::task_local! {
 }
 
 /// Refuse an alias with another character, or with too few or too many. A "/" separates the
-/// parts of a name, such as crew/p1, so it does not start or end the alias or repeat.
+/// parts of a name, such as team/p1, so it does not start or end the alias or repeat.
 pub fn validate(alias: &str) -> Result<()> {
     let count = alias.chars().count();
     ensure!(

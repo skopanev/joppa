@@ -252,13 +252,13 @@ async fn alias_accepts_inner_slash_and_refuses_bad_slashes_or_41_chars() -> Resu
             }
         })
     };
-    ok(&w, "joppa_command", save("ok1", "crew/p1")).await?;
+    ok(&w, "joppa_command", save("ok1", "team/p1")).await?;
     let hist = ok(&w, "joppa_history", json!({"order": "newest", "limit": 1})).await?;
-    ensure!(hist["items"][0]["alias"] == "crew/p1", "{hist}");
+    ensure!(hist["items"][0]["alias"] == "team/p1", "{hist}");
 
     let refusal = "alias has 1 to 40 letters, digits, \"-\", \"_\", \".\" or \"/\", with no \"/\" at the start, at the end or twice in a row";
     let too_long = "a".repeat(41);
-    for (i, bad) in ["/p1", "p1/", "crew//p1", too_long.as_str()]
+    for (i, bad) in ["/p1", "p1/", "team//p1", too_long.as_str()]
         .into_iter()
         .enumerate()
     {
