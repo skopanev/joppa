@@ -47,17 +47,31 @@ pub(super) fn apply_revise(w: &mut Workspace, actor: &str, command: &Command) ->
         }
     }
     validate_acs(w, acs)?;
-    // A criterion belongs to the current revision of one REQ. A moved criterion left the
-    // current revision of its old REQ, and the older revisions keep it as history.
-    for (other_id, other) in &w.requirements {
-        if other_id != req {
-            ensure!(
-                !other
-                    .revisions
-                    .last()
-                    .is_some_and(|r| r.acs.iter().any(|old| acs.iter().any(|a| a.id == old.id))),
-                "AC id belongs to another REQ"
-            );
+    // A criterion belongs to the current revision of one REQ. Only AC IDs newly added to `req`
+    // can collide with another REQ, so edits to existing ACs skip scanning other requirements.
+    let owned: BTreeSet<&str> = w
+        .requirements
+        .get(req)
+        .and_then(|q| q.revisions.last())
+        .into_iter()
+        .flat_map(|r| r.acs.iter().map(|a| a.id.as_str()))
+        .collect();
+    let added: Vec<&str> = acs
+        .iter()
+        .map(|a| a.id.as_str())
+        .filter(|id| !owned.contains(id))
+        .collect();
+    if !added.is_empty() {
+        for (other_id, other) in &w.requirements {
+            if other_id != req {
+                ensure!(
+                    !other
+                        .revisions
+                        .last()
+                        .is_some_and(|r| r.acs.iter().any(|old| added.contains(&old.id.as_str()))),
+                    "AC id belongs to another REQ"
+                );
+            }
         }
     }
     let r = w.requirements.entry(req.clone()).or_insert_with(|| {

@@ -15,12 +15,16 @@ pub(super) struct Prune<'a> {
     reports: HashMap<i64, &'a Report>,
     /// The newest record of each commit.
     commits: HashMap<&'a str, Key>,
-    /// The boundaries of each stored test name: one for each criterion or test node that reads it.
-    boundaries: HashMap<String, Vec<Boundary>>,
-    /// The best counted record of each test name, field dimensions and boundary.
-    best: HashMap<(String, Option<String>, usize), Key>,
-    /// The best counted record of each test name, parsed dimension tag, and boundary.
-    tag_best: HashMap<(String, DimTag, usize), Key>,
+    /// Effective reset boundary of each logical test slot (grouped across node address and titles).
+    slots: Vec<Boundary>,
+    /// Logical test slots that read each stored test name (address, current title, former titles).
+    slots_of: HashMap<String, Vec<usize>>,
+    /// The best counted record of each logical test slot and field dimensions.
+    best: HashMap<(usize, Option<String>), Key>,
+    /// The best counted record of each logical test slot and parsed dimension tag.
+    tag_best: HashMap<(usize, DimTag), Key>,
+    /// The best counted record of each logical test slot across all dimension tags.
+    any_best: HashMap<usize, Key>,
 }
 
 impl<'a> Prune<'a> {
@@ -35,35 +39,52 @@ impl<'a> Prune<'a> {
             *top = (*top).max((r.order, r.received_us));
         }
         let effective = |b: Boundary| if reset { b } else { Boundary::None };
-        let mut boundaries: HashMap<String, Vec<Boundary>> = HashMap::new();
+        let mut slot_ids: HashMap<(Vec<String>, Boundary), usize> = HashMap::new();
+        let mut slots: Vec<Boundary> = vec![];
+        let mut slots_of: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut add_slot = |mut keys: Vec<String>, b: Boundary| {
+            keys.sort();
+            keys.dedup();
+            if keys.is_empty() {
+                return;
+            }
+            let eff = effective(b);
+            slot_ids.entry((keys.clone(), eff)).or_insert_with(|| {
+                let id = slots.len();
+                slots.push(eff);
+                for key in &keys {
+                    slots_of.entry(key.clone()).or_default().push(id);
+                }
+                id
+            });
+        };
         for (_, listed, boundary) in criteria {
             let Some(listed) = listed else { continue };
-            let each: Vec<Boundary> = match &listed.boundaries {
-                Some(own) => own.clone(),
-                None => {
-                    // A list without test nodes reads the results under the test names.
-                    for test in &listed.tests {
-                        let all = boundaries.entry(test.clone()).or_default();
-                        all.push(effective(*boundary));
+            match &listed.boundaries {
+                Some(own) => {
+                    for (keys, b) in listed.keys.iter().zip(own) {
+                        add_slot(keys.clone(), *b);
                     }
-                    vec![*boundary; listed.keys.len()]
                 }
-            };
-            for (keys, b) in listed.keys.iter().zip(each) {
-                for key in keys {
-                    boundaries
-                        .entry(key.clone())
-                        .or_default()
-                        .push(effective(b));
+                None => {
+                    // A list without test nodes reads each test under its own stored name.
+                    for test in &listed.tests {
+                        add_slot(vec![test.clone()], *boundary);
+                    }
+                    for keys in &listed.keys {
+                        add_slot(keys.clone(), *boundary);
+                    }
                 }
             }
         }
         Prune {
             reports: reports.iter().map(|r| (r.id, r)).collect(),
             commits,
-            boundaries,
+            slots,
+            slots_of,
             best: HashMap::new(),
             tag_best: HashMap::new(),
+            any_best: HashMap::new(),
         }
     }
 
@@ -78,18 +99,49 @@ impl<'a> Prune<'a> {
         })
     }
 
-    /// True when every boundary of `address` has a counted row at least as new as `newest`.
+    /// True when every logical slot of `address` has a counted row at least as new as `newest`.
     /// A row of an older report with an older commit can then decide nothing.
     pub(super) fn decided(&self, address: &str, newest: Key) -> bool {
-        self.boundaries.get(address).is_some_and(|all| {
-            (0..all.len()).all(|index| {
-                let slot = (address.to_owned(), None, index);
-                self.best.get(&slot).is_some_and(|best| *best >= newest)
+        self.slots_of.get(address).is_some_and(|all| {
+            all.iter().all(|&slot| {
+                self.best
+                    .get(&(slot, None))
+                    .is_some_and(|best| *best >= newest)
             })
         })
     }
 
-    /// True when every boundary of `address` has a counted row strictly newer than `max_top`
+    /// True when every logical slot of `address` has any counted row strictly newer than `max_top`.
+    pub(super) fn decided_overall(&self, address: &str, max_top: Key) -> bool {
+        self.slots_of.get(address).is_some_and(|all| {
+            all.iter()
+                .all(|&slot| self.any_best.get(&slot).is_some_and(|best| *best > max_top))
+        })
+    }
+
+    /// True when an older report with `tag` and `max_top` cannot change either the overall status
+    /// or any combination in `wanted` (or all combinations when `wanted` is None).
+    pub(super) fn decided_for_wanted(
+        &self,
+        address: &str,
+        max_top: Key,
+        tag: &DimTag,
+        wanted: Option<&[DimTag]>,
+        all_none: &DimTag,
+    ) -> bool {
+        let Some(combos) = wanted else {
+            return self.decided_for_tag(address, max_top, tag, all_none);
+        };
+        if !self.decided_overall(address, max_top) {
+            return false;
+        }
+        combos.iter().all(|combo| {
+            !super::reports_dims::tag_matches(tag, combo)
+                || self.decided_for_tag(address, max_top, combo, all_none)
+        })
+    }
+
+    /// True when every logical slot of `address` has a counted row strictly newer than `max_top`
     /// for `tag` (or for the untagged `all_none` tuple, which counts for every combination).
     pub(super) fn decided_for_tag(
         &self,
@@ -98,17 +150,17 @@ impl<'a> Prune<'a> {
         tag: &DimTag,
         all_none: &DimTag,
     ) -> bool {
-        self.boundaries.get(address).is_some_and(|all| {
-            (0..all.len()).all(|index| {
+        self.slots_of.get(address).is_some_and(|all| {
+            all.iter().all(|&slot| {
                 let exact = self
                     .tag_best
-                    .get(&(address.to_owned(), tag.clone(), index))
+                    .get(&(slot, tag.clone()))
                     .is_some_and(|best| *best > max_top);
                 exact
                     || (tag != all_none
                         && self
                             .tag_best
-                            .get(&(address.to_owned(), all_none.clone(), index))
+                            .get(&(slot, all_none.clone()))
                             .is_some_and(|best| *best > max_top))
             })
         })
@@ -136,28 +188,27 @@ impl<'a> Prune<'a> {
             false => self.commits[r.commit.as_str()],
         };
         // A name that no list names here keeps its rows: the status decides without this pass.
-        let Some(boundaries) = self.boundaries.get(address) else {
+        let Some(slots) = self.slots_of.get(address) else {
             return true;
         };
         let mut keep = false;
-        for (index, boundary) in boundaries.iter().enumerate() {
-            let eligible = match boundary {
+        for &slot in slots {
+            let eligible = match self.slots[slot] {
                 Boundary::None => true,
-                Boundary::After(at) => r.receipt_us > *at,
+                Boundary::After(at) => r.receipt_us > at,
                 Boundary::Unreadable => false,
             };
             if !eligible {
                 continue;
             }
+            let top_any = self.any_best.entry(slot).or_insert(key);
+            *top_any = (*top_any).max(key);
             if let Some(tag) = tag {
-                let top_tag = self
-                    .tag_best
-                    .entry((address.to_owned(), tag.clone(), index))
-                    .or_insert(key);
+                let top_tag = self.tag_best.entry((slot, tag.clone())).or_insert(key);
                 *top_tag = (*top_tag).max(key);
             }
-            let slot = (address.to_owned(), dims.map(str::to_owned), index);
-            let best = self.best.entry(slot).or_insert(key);
+            let best_key = (slot, dims.map(str::to_owned));
+            let best = self.best.entry(best_key).or_insert(key);
             keep |= top >= *best;
             *best = (*best).max(key);
         }

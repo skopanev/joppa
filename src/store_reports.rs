@@ -7,15 +7,10 @@ pub async fn test_status(pool: &Pool, workspace: &str, actor: &str, target: &str
     let conn = pool.get().await?;
     let workspace = resolve_workspace(&**conn, workspace).await?;
     access::check(&**conn, &workspace, actor, false).await?;
-    criterion_test_statuses(
-        &**conn,
-        &workspace,
-        &[target.to_owned()],
-        &Default::default(),
-    )
-    .await?
-    .remove(target)
-    .with_context(|| format!("no test status for {target}"))
+    super::objects::stored_statuses(&**conn, &workspace, &[target.to_owned()])
+        .await?
+        .remove(target)
+        .with_context(|| format!("no test status for {target}"))
 }
 
 /// The stored test statuses of the requested objects, from the status projection of the
@@ -56,36 +51,44 @@ pub(in crate::store) async fn state_statuses_with(
     targets: &[String],
     keys: &[String],
 ) -> Result<(std::collections::BTreeMap<String, Value>, Loaded)> {
+    state_statuses_wanted(client, workspace, state, targets, keys, None).await
+}
+
+/// `state_statuses_with` pruned to `wanted` dimension combinations when only a subset changed.
+pub(in crate::store) async fn state_statuses_wanted(
+    client: &impl GenericClient,
+    workspace: &str,
+    state: &crate::model::Workspace,
+    targets: &[String],
+    keys: &[String],
+    wanted: Option<&[super::reports_dims::DimTag]>,
+) -> Result<(std::collections::BTreeMap<String, Value>, Loaded)> {
     if targets.is_empty() {
         return Ok(Default::default());
     }
     let (criteria, rules) = criteria_and_rules(state, targets)?;
+    if criteria.is_empty() {
+        return Ok(Default::default());
+    }
+    crate::probe::count(&crate::probe::STATUS);
     let checks = crate::manual_checks::Checks::of(state, targets);
-    statuses_for_criteria(client, workspace, criteria, &rules, &checks, keys).await
+    let (reports, results) = results_of_wanted(
+        client,
+        workspace,
+        &criteria,
+        keys,
+        rules.reset_on_change,
+        wanted,
+    )
+    .await?;
+    let mut statuses = compute(criteria, &reports, &results, &rules, &checks)?;
+    super::reports_details::fill(client, workspace, &mut statuses, &rules).await?;
+    Ok((statuses, (reports, results)))
 }
 
 #[path = "store_reports_criteria.rs"]
 mod criteria;
 pub(in crate::store) use criteria::criteria_and_rules;
-
-async fn statuses_for_criteria(
-    client: &impl GenericClient,
-    workspace: &str,
-    criteria: Vec<(String, Option<Listed>, Boundary)>,
-    rules: &crate::result_shape::ResultShape,
-    checks: &crate::manual_checks::Checks,
-    keys: &[String],
-) -> Result<(std::collections::BTreeMap<String, Value>, Loaded)> {
-    crate::probe::count(&crate::probe::STATUS);
-    if criteria.is_empty() {
-        return Ok(Default::default());
-    }
-    let reset = rules.reset_on_change;
-    let (reports, results) = results_of(client, workspace, &criteria, keys, reset).await?;
-    let mut statuses = compute(criteria, &reports, &results, rules, checks)?;
-    super::reports_details::fill(client, workspace, &mut statuses, rules).await?;
-    Ok((statuses, (reports, results)))
-}
 
 /// The reports of the workspace and the results of the tests of `criteria` that can still decide
 /// a status (reports_prune.rs and reports_rows.rs). `reset` is the reset_on_change rule.
@@ -97,12 +100,22 @@ pub(super) async fn results_of(
     keys: &[String],
     reset: bool,
 ) -> Result<(std::sync::Arc<Vec<Report>>, Vec<(i64, TestResult)>)> {
+    results_of_wanted(client, workspace, criteria, keys, reset, None).await
+}
+
+async fn results_of_wanted(
+    client: &impl GenericClient,
+    workspace: &str,
+    criteria: &[(String, Option<Listed>, Boundary)],
+    keys: &[String],
+    reset: bool,
+    wanted: Option<&[super::reports_dims::DimTag]>,
+) -> Result<(std::sync::Arc<Vec<Report>>, Vec<(i64, TestResult)>)> {
     let tests: std::collections::BTreeSet<String> = criteria
         .iter()
         .filter_map(|(_, saved, _)| saved.as_ref())
         .flat_map(|current| current.keys.iter().flatten().cloned())
         .collect();
-    // A criterion without tests reads no report.
     if tests.is_empty() {
         return Ok((Default::default(), vec![]));
     }
@@ -117,6 +130,7 @@ pub(super) async fn results_of(
         &tests,
         keys,
         reset,
+        wanted,
     )
     .await?;
     Ok((reports, results))

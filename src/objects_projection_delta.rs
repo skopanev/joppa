@@ -4,12 +4,12 @@
 //! their stored values. The values equal a full rebuild (objects_projection.rs), which the
 //! daily catch-up also runs; a write that changes the schema or that meets a cycle of
 //! recomputed nodes runs the full rebuild.
-use super::projection::{
-    STATUS_PROJECTION_VERSION, base_row, child_counts, patch, stamp, stamp_revisions, store_rows,
-};
+use super::projection::{STATUS_PROJECTION_VERSION, stamp, stamp_revisions, store_rows};
 use super::tone_items::{PRIORITY, highest, label, rule_of};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "objects_projection_rows.rs"]
+mod rows_io;
 #[path = "objects_projection_walk.rs"]
 mod walk;
 use walk::{link_targets, parent};
@@ -66,9 +66,20 @@ pub(in crate::store) async fn update(
     let targets: Vec<String> = tested.iter().cloned().collect();
     let dims = crate::filter_dimensions::dimensions(state);
     let dim_keys: Vec<String> = dims.iter().map(|d| d.field.clone()).collect();
+    let pure_report = dirty.is_empty() && !reports.is_empty();
+    let touched = if pure_report && !dims.is_empty() {
+        let (_, rdims) = super::reports_cache::reports(client, workspace).await?;
+        let combos = crate::filter_dimensions::combinations(&dims);
+        super::reports_dims::touched_combos(&rdims, reports, &dim_keys, &combos)
+    } else {
+        None
+    };
+    let wanted = touched.as_ref().map(|(tags, _)| tags.as_slice());
     let started = std::time::Instant::now();
-    let (statuses, loaded) =
-        super::reports::state_statuses_with(client, workspace, state, &targets, &dim_keys).await?;
+    let (statuses, loaded) = super::reports::state_statuses_wanted(
+        client, workspace, state, &targets, &dim_keys, wanted,
+    )
+    .await?;
     let loaded = (!dims.is_empty()).then_some(loaded);
     let rows: Vec<Value> = targets
         .iter()
@@ -115,14 +126,18 @@ pub(in crate::store) async fn update(
     let t_dims = std::time::Instant::now();
     let loaded = loaded.map(|l| (&covered, l));
     let dim_rows = rows.into_dims(&nodes);
+    let dim_dirty = if pure_report { &dirty } else { &active };
+    let t_keys = touched.as_ref().map(|(_, keys)| keys);
+    let dim_args = (dim_dirty, &nodes, dim_rows);
     super::dimensions::update(
         client,
         workspace,
         (state, previous),
-        &active,
-        &nodes,
-        dim_rows,
+        dim_args.0,
+        dim_args.1,
+        dim_args.2,
         loaded,
+        t_keys,
     )
     .await?;
     let dims_ms = t_dims.elapsed().as_millis();
@@ -138,111 +153,11 @@ pub(in crate::store) async fn update(
 }
 
 /// The rows of the recomputed nodes, of their children and of their linking objects.
+#[derive(Default)]
 struct Rows {
     base: BTreeMap<String, Value>,
     stored: BTreeMap<String, (Value, Value)>,
     dim_tones: BTreeMap<String, Value>,
     children: BTreeMap<String, Vec<String>>,
     linked: BTreeMap<String, BTreeSet<String>>,
-}
-
-impl Rows {
-    async fn read(
-        client: &impl GenericClient,
-        workspace: &str,
-        nodes: &BTreeSet<String>,
-    ) -> Result<Self> {
-        let nodes: Vec<&String> = nodes.iter().collect();
-        let aliases: BTreeMap<String, String> = client
-            .query("SELECT address,target FROM joppa.object_aliases WHERE workspace=$1 AND target=ANY($2)", &[&workspace, &nodes])
-            .await?
-            .iter()
-            .map(|r| (r.get(0), r.get(1)))
-            .collect();
-        let keys: Vec<&String> = nodes.iter().copied().chain(aliases.keys()).collect();
-        let resolve = |a: String| aliases.get(&a).cloned().unwrap_or(a);
-        let links = client
-            .query("SELECT source,target FROM joppa.object_links WHERE workspace=$1 AND target=ANY($2) AND (relation IN ('depends_on','related') OR relation LIKE 'reference:%')", &[&workspace, &keys])
-            .await?;
-        let sources: Vec<String> = links.iter().map(|r| r.get(0)).collect();
-        let mut out = Rows {
-            base: BTreeMap::new(),
-            stored: BTreeMap::new(),
-            dim_tones: BTreeMap::new(),
-            children: BTreeMap::new(),
-            linked: BTreeMap::new(),
-        };
-        let mut present = BTreeSet::new();
-        let mut addrs: Vec<&str> = nodes.iter().map(|s| s.as_str()).collect();
-        addrs.extend(sources.iter().map(String::as_str));
-        addrs.sort_unstable();
-        addrs.dedup();
-        let sql = "SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text,dim_tones::text FROM joppa.objects WHERE workspace=$1 AND address=ANY($2) UNION SELECT address,kind,signal::text,process::text,parent,present,rollup::text,test_status::text,dim_tones::text FROM joppa.objects WHERE workspace=$1 AND parent=ANY($3)";
-        for r in client.query(sql, &[&workspace, &addrs, &keys]).await? {
-            let item = base_row(&r);
-            let address: String = r.get(0);
-            let parse = |i: usize| {
-                r.get::<_, Option<String>>(i)
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or(Value::Null)
-            };
-            if item["present"] == true {
-                present.insert(address.clone());
-                out.dim_tones.insert(address.clone(), parse(8));
-                if let Some(p) = item["parent"].as_str() {
-                    out.children
-                        .entry(resolve(p.to_owned()))
-                        .or_default()
-                        .push(address.clone());
-                }
-            }
-            out.stored.insert(address.clone(), (parse(6), parse(7)));
-            out.base.insert(address, item);
-        }
-        for r in links {
-            let (source, target): (String, String) = (r.get(0), r.get(1));
-            if present.contains(&source) {
-                out.linked
-                    .entry(resolve(target))
-                    .or_default()
-                    .insert(source);
-            }
-        }
-        Ok(out)
-    }
-
-    /// The new rollup of each recomputed node, or a cycle.
-    fn patches(
-        &self,
-        types: &Types,
-        nodes: &BTreeSet<String>,
-    ) -> std::result::Result<Vec<Value>, Cycle> {
-        let mut tones = BTreeMap::new();
-        for address in nodes {
-            self.tone(address, types, nodes, &mut tones, &mut BTreeSet::new())?;
-        }
-        let mut out = vec![];
-        for address in nodes {
-            let Some(base) = self.base.get(address) else {
-                continue;
-            };
-            let mut item = base.clone();
-            if base["present"] == false {
-                item["signal"]["tone"] = json!(crate::status_colors::ARCHIVED_TONE);
-                item["signal"]["label"] = json!("Archived");
-            } else if let Some(Some(tone)) = tones.get(address) {
-                item["signal"]["label"] = json!(self.label(address, types, tone));
-                item["signal"]["tone"] = json!(tone);
-            }
-            let children = self.children.get(address).into_iter().flatten();
-            let toned: Vec<(&str, &str)> = children
-                .filter_map(|c| Some((c.as_str(), self.tone_of(c, nodes, &tones, types)?)))
-                .collect();
-            if let Some(counts) = child_counts(toned, types) {
-                item["child_counts"] = counts;
-            }
-            out.push(patch(base, &item));
-        }
-        Ok(out)
-    }
 }

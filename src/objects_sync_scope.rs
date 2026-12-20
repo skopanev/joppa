@@ -6,6 +6,9 @@
 use super::*;
 use crate::model::{Capability, Consumer, Domain, Intake, Requirement};
 use std::sync::Arc;
+#[path = "objects_revise_track.rs"]
+mod revise_track;
+pub(crate) use revise_track::ReviseTrack;
 
 /// The ledger inputs other than the requirements.
 struct Rest {

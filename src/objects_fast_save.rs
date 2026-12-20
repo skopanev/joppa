@@ -32,6 +32,31 @@ pub fn is_non_ledger_save(w: &Workspace, command: &Command) -> Option<String> {
     ok.then_some(key)
 }
 
+/// True when `key` is a non-ledger object in a migrated workspace, so archiving or restoring
+/// it touches neither `w.requirements` nor any other object.
+pub fn is_non_ledger_key(w: &Workspace, key: &str) -> bool {
+    if !w.documents_migrated || !w.schema_migrated || !w.generic_nodes {
+        return false;
+    }
+    if w.object_aliases.contains_key(key) {
+        return false;
+    }
+    let Some(types) = w.tree_schema.last().map(|s| &s.types) else {
+        return false;
+    };
+    let Some(o) = w.objects.get(key) else {
+        return false;
+    };
+    if w.document_overrides.contains(key) {
+        return true;
+    }
+    !legacy_defaults().contains_key(&o.kind)
+        && !matches!(
+            types.get(&o.kind).map(|t| t.role.as_str()),
+            Some("requirement" | "ac")
+        )
+}
+
 /// Check `commands::unchanged_save` in place on `w` without cloning `w.objects`.
 /// Restores all touched slots before returning, including on validation errors.
 pub fn unchanged_in_place(

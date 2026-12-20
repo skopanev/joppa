@@ -1,5 +1,5 @@
 //! Cached secondary SQL reads for `node_filter_keep`: inverted GIN lookup for `not_data`,
-//! and memoized reads for `has_tests`, `comment_prefix`, `owners`, and `assignees`.
+//! and dynamic-clause memoized reads for `has_tests`, `comment_prefix`, `owners`, and `assignees`.
 use super::Kept;
 use crate::node_filter::{NodeFilter, memo};
 use anyhow::Result;
@@ -55,10 +55,7 @@ async fn query_not_data(
         params.push(v);
         sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
     }
-    if let Some(kinds) = kinds {
-        params.push(kinds);
-        sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
-    }
+    push_kinds(&mut sql, &mut params, kinds);
     for pair in pairs {
         params.push(pair);
         let n = params.len();
@@ -84,51 +81,75 @@ pub(super) async fn keeps_cached(
     archived: bool,
     scope: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>> {
-    let present = if archived { "TRUE" } else { "o.present" };
-    let sql_base = keeps_sql(present);
     let key = format!(
         "keeps {workspace} {archived} {:?} {:?} {:?} {:?} {:?}",
         filter.kinds, filter.has_tests, filter.comment_prefix, filter.owners, filter.assignees,
     );
-    let full = query_keeps(client, workspace, filter, &sql_base, None);
-    let narrow = query_keeps(client, workspace, filter, &sql_base, scope);
+    let full = query_keeps(client, workspace, filter, archived, None);
+    let narrow = query_keeps(client, workspace, filter, archived, scope);
     memo::cached_within(key, scope, 2_000, full, narrow).await
 }
 
+/// Emit only the active clauses so generic plans keep partial `objects_kind`/`objects_owner`
+/// indexes and scope `has_tests` to `t.workspace=$1` and `b.workspace=$1`.
 async fn query_keeps(
     client: &impl GenericClient,
     workspace: &str,
     filter: &NodeFilter,
-    sql_base: &str,
+    archived: bool,
     ids: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>> {
+    let present = if archived { "TRUE" } else { "o.present" };
     let id_vec: Option<Vec<&String>> = ids.map(|s| s.iter().collect());
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![
-        &workspace,
-        &filter.kinds,
-        &filter.has_tests,
-        &filter.comment_prefix,
-        &filter.owners,
-        &filter.assignees,
-    ];
-    let mut sql = sql_base.to_owned();
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
+    let mut sql =
+        format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present}");
+    push_kinds(&mut sql, &mut params, &filter.kinds);
+    if let Some(ref has_tests) = filter.has_tests {
+        params.push(has_tests);
+        sql.push_str(&format!(
+            " AND ${}::boolean=EXISTS(SELECT 1 FROM joppa.objects t WHERE t.workspace=$1 AND t.parent=o.address AND t.present AND t.kind IN (SELECT k.key FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') k WHERE b.workspace=$1 AND k.value->>'role'='test'))",
+            params.len()
+        ));
+    }
+    if let Some(ref prefix) = filter.comment_prefix {
+        params.push(prefix);
+        let n = params.len();
+        sql.push_str(&format!(
+            " AND EXISTS(SELECT 1 FROM joppa.state_entries n CROSS JOIN LATERAL jsonb_each(n.value->'comments') c WHERE n.workspace=o.workspace AND n.section='notes' AND n.key=o.address AND left(c.key,length(${n}))=${n} AND NOT COALESCE((c.value->>'withdrawn')::boolean,false))"
+        ));
+    }
+    if let Some(ref owners) = filter.owners {
+        params.push(owners);
+        sql.push_str(&format!(" AND o.owner=ANY(${}::text[])", params.len()));
+    }
+    if let Some(ref assignees) = filter.assignees {
+        params.push(assignees);
+        sql.push_str(&format!(
+            " AND COALESCE(NULLIF(o.document->'data'->>'assignee',''),'')=ANY(${}::text[])",
+            params.len()
+        ));
+    }
     if let Some(ref v) = id_vec {
         params.push(v);
-        sql.push_str(" AND o.address=ANY($7::text[])");
+        sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
     }
     let rows = client.query(&sql, &params).await?;
     Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 
-/// The addresses of types $2 kept by has_tests ($3), comment_prefix ($4), owners ($5),
-/// and assignees ($6). Uses `b.workspace=$1` so Postgres plans the test-kind subquery once.
-fn keeps_sql(present: &str) -> String {
-    format!(
-        "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present}
-        AND ($2::text[] IS NULL OR o.kind=ANY($2::text[]))
-        AND ($3::boolean IS NULL OR $3=EXISTS(SELECT 1 FROM joppa.objects t WHERE t.workspace=o.workspace AND t.parent=o.address AND t.present AND t.kind IN (SELECT k.key FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') k WHERE b.workspace=$1 AND k.value->>'role'='test')))
-        AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM joppa.state_entries n CROSS JOIN LATERAL jsonb_each(n.value->'comments') c WHERE n.workspace=o.workspace AND n.section='notes' AND n.key=o.address AND left(c.key,length($4))=$4 AND NOT COALESCE((c.value->>'withdrawn')::boolean,false)))
-        AND ($5::text[] IS NULL OR o.owner=ANY($5::text[]))
-        AND ($6::text[] IS NULL OR COALESCE(NULLIF(o.document->'data'->>'assignee',''),'')=ANY($6::text[]))"
-    )
+/// Emit `o.kind=$N` for a single kind so generic plans keep `objects_kind`, else `ANY`.
+fn push_kinds<'a>(
+    sql: &mut String,
+    params: &mut Vec<&'a (dyn ToSql + Sync)>,
+    kinds: &'a Option<Vec<String>>,
+) {
+    let Some(kinds) = kinds else { return };
+    if let [one] = kinds.as_slice() {
+        params.push(one);
+        sql.push_str(&format!(" AND o.kind=${}", params.len()));
+    } else {
+        params.push(kinds);
+        sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
+    }
 }

@@ -1,11 +1,15 @@
 //! Part of objects_dimensions.rs: dimension tones of one write. Only recomputed nodes get new
-//! tones while untouched nodes keep stored tones. Full `project` runs only when dimensions
-//! change, an unedited present child inherits changed dimension values, or a cycle appears.
+//! tones while untouched nodes keep stored tones. Pure report uploads skip recomputing
+//! untouched combinations when every applicable node already holds stored tones for them.
 use super::super::projection::store_rows;
-use super::super::tone_items::{PRIORITY, highest, rule_of};
+use super::super::tone_items::rule_of;
 use super::*;
 
-struct Cycle;
+#[path = "objects_dimensions_walk.rs"]
+mod walk;
+use walk::Walk;
+
+pub(super) struct Cycle;
 
 pub(in crate::store) struct DimRows {
     pub(in crate::store) kinds: BTreeMap<String, String>,
@@ -14,8 +18,10 @@ pub(in crate::store) struct DimRows {
     pub(in crate::store) stored: BTreeMap<String, Value>,
 }
 
-/// Store the dimension values and tones of the nodes `nodes` after the write that changed
-/// `dirty`. Reuses the graph rows that the status delta already read.
+/// Store the dimension values and tones of `nodes` after a write that changed `dirty`.
+/// When `touched` names only the combinations affected by incoming reports (and `dirty` is
+/// empty), untouched combinations preserve their stored `dim_tones` when already present.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::store) async fn update(
     client: &impl GenericClient,
     workspace: &str,
@@ -24,6 +30,7 @@ pub(in crate::store) async fn update(
     nodes: &BTreeSet<String>,
     rows: DimRows,
     loaded: Option<(&BTreeSet<String>, super::super::reports::Loaded)>,
+    touched: Option<&BTreeSet<String>>,
 ) -> Result<()> {
     let dimensions = dims::dimensions(state);
     if dimensions != dims::dimensions(previous) {
@@ -32,7 +39,6 @@ pub(in crate::store) async fn update(
     if dimensions.is_empty() || dirty.is_empty() && nodes.is_empty() {
         return Ok(());
     }
-    // A changed node with present children outside dirty gives them other values: run project.
     for address in dirty {
         let new = dims::effective_of(state, &dimensions, address);
         let unreached = !nodes.contains(address)
@@ -44,12 +50,13 @@ pub(in crate::store) async fn update(
             return project(client, workspace, state).await;
         }
     }
-    let values: Vec<Value> = dirty
-        .iter()
-        .map(|a| json!({"address":a,"value":dims::effective_of(state, &dimensions, a)}))
-        .collect();
-    store_rows(client, workspace, "dims", &values).await?;
-    // The values of each node that a tone reads.
+    if !dirty.is_empty() {
+        let values: Vec<Value> = dirty
+            .iter()
+            .map(|a| json!({"address":a,"value":dims::effective_of(state, &dimensions, a)}))
+            .collect();
+        store_rows(client, workspace, "dims", &values).await?;
+    }
     let read = nodes.iter().chain(rows.children.values().flatten());
     let read = read.chain(rows.linked.values().flatten());
     let effective: BTreeMap<&str, _> = read
@@ -57,7 +64,6 @@ pub(in crate::store) async fn update(
         .collect();
     let types = crate::objects::schema(state).types;
     let combos = dims::combinations(&dimensions);
-    // Own/tests nodes outside `covered` keep their stored dim_tones when already projected.
     let keep_stored: BTreeSet<String> = match loaded {
         Some((covered, _)) => rows
             .kinds
@@ -80,7 +86,6 @@ pub(in crate::store) async fn update(
             .collect(),
         None => BTreeSet::new(),
     };
-    // Walk::tone reads statuses only for recomputed addresses in `nodes`.
     let tested: Vec<String> = rows
         .kinds
         .iter()
@@ -92,7 +97,6 @@ pub(in crate::store) async fn update(
         .map(|(a, _)| a.clone())
         .collect();
     let (mut criteria, rules) = super::super::reports::criteria_and_rules(state, &tested)?;
-    // A children or links node reads statuses only for manual checks (zero live tests).
     criteria.retain(|(a, listed, _)| {
         let rule = rows.kinds.get(a).map_or("none", |k| rule_of(&types, k));
         matches!(rule, "own" | "tests") || listed.as_ref().is_none_or(|l| l.tests.is_empty())
@@ -106,7 +110,7 @@ pub(in crate::store) async fn update(
             .iter()
             .all(|(a, l, _)| l.as_ref().is_none_or(|l| l.keys.is_empty()) || t.contains(a))
     };
-    let (reports, results) = if !needs_rows {
+    let (mut reports, mut results) = if !needs_rows {
         Default::default()
     } else if let Some((_, loaded)) = loaded.filter(ok) {
         loaded
@@ -120,17 +124,33 @@ pub(in crate::store) async fn update(
         )
         .await?
     };
+    let mut loaded_full = touched.is_none();
     let checks = crate::manual_checks::Checks::of(state, &tested);
     let mut tones: BTreeMap<&String, serde_json::Map<String, Value>> = BTreeMap::new();
     for combination in &combos {
+        let applies =
+            |a: &str| dims::applies(effective.get(a).and_then(Option::as_ref), combination);
+        let key = dims::key(combination);
+        let untouched = dirty.is_empty() && touched.is_some_and(|t| !t.contains(&key));
+        if untouched && copy_stored(&rows, &types, nodes, &applies, &key, &mut tones) {
+            continue;
+        }
+        if untouched && needs_rows && !loaded_full {
+            (reports, results) = super::super::reports::results_of(
+                client,
+                workspace,
+                &criteria,
+                &keys,
+                rules.reset_on_change,
+            )
+            .await?;
+            loaded_full = true;
+        }
         let counted = results
             .iter()
             .filter(|(_, r)| dims::counts(r.fields.as_ref(), combination));
         let statuses =
             super::super::reports::compute(criteria.clone(), &reports, counted, &rules, &checks)?;
-        let applies =
-            |a: &str| dims::applies(effective.get(a).and_then(Option::as_ref), combination);
-        let key = dims::key(combination);
         let mut memo = BTreeMap::new();
         for address in nodes.iter().filter(|a| applies(a)) {
             let mut walk = Walk {
@@ -161,89 +181,38 @@ pub(in crate::store) async fn update(
     Ok(())
 }
 
-/// The tones of one combination, as `tone_of` in objects_tones.rs.
-struct Walk<'a, F: Fn(&str) -> bool> {
-    rows: &'a DimRows,
-    types: &'a BTreeMap<String, crate::objects::TreeType>,
+/// Copy stored tones for an untouched combination when every applicable counted node has one.
+fn copy_stored<'a>(
+    rows: &DimRows,
+    types: &BTreeMap<String, crate::objects::TreeType>,
     nodes: &'a BTreeSet<String>,
-    keep_stored: &'a BTreeSet<String>,
-    statuses: &'a BTreeMap<String, Value>,
-    applies: &'a F,
-    key: &'a str,
-}
-
-impl<F: Fn(&str) -> bool> Walk<'_, F> {
-    fn tone(
-        &mut self,
-        address: &str,
-        memo: &mut BTreeMap<String, Option<&'static str>>,
-        seen: &mut BTreeSet<String>,
-    ) -> std::result::Result<Option<&'static str>, Cycle> {
-        if let Some(t) = memo.get(address) {
-            return Ok(*t);
-        }
-        let Some(kind) = self.rows.kinds.get(address) else {
-            return Ok(None);
+    applies: &impl Fn(&str) -> bool,
+    key: &str,
+    tones: &mut BTreeMap<&'a String, serde_json::Map<String, Value>>,
+) -> bool {
+    let mut ready: Vec<(&'a String, &str)> = vec![];
+    for address in nodes.iter().filter(|a| applies(a)) {
+        let Some(kind) = rows.kinds.get(address) else {
+            continue;
         };
-        if !seen.insert(address.to_owned()) {
-            return Err(Cycle);
+        if rule_of(types, kind) == "none" {
+            continue;
         }
-        let rule = rule_of(self.types, kind);
-        let own = match rule {
-            "own" | "tests" if self.keep_stored.contains(address) => self
-                .rows
-                .stored
-                .get(address)
-                .and_then(|t| t[self.key].as_str())
-                .map(stored_tone),
-            "own" | "tests" => Some(
-                match self
-                    .statuses
-                    .get(address)
-                    .and_then(|s| s["status"].as_str())
-                {
-                    Some("green") => "green",
-                    Some("red") => "red",
-                    _ => "blue",
-                },
-            ),
-            "children" | "links" => {
-                let counted: Vec<String> = match rule {
-                    "children" => self.rows.children.get(address).cloned().unwrap_or_default(),
-                    _ => self
-                        .rows
-                        .linked
-                        .get(address)
-                        .into_iter()
-                        .flatten()
-                        .cloned()
-                        .collect(),
-                };
-                let mut found = vec![];
-                for c in counted.iter().filter(|c| (self.applies)(c)) {
-                    let tone = match self.nodes.contains(c) {
-                        true => self.tone(c, memo, seen)?,
-                        false => self
-                            .rows
-                            .stored
-                            .get(c)
-                            .and_then(|t| t[self.key].as_str())
-                            .map(stored_tone),
-                    };
-                    found.extend(tone);
-                }
-                let manual = || crate::manual_checks::tone(self.statuses.get(address));
-                Some(highest(found).or_else(manual).unwrap_or("orange"))
-            }
-            "none" => None,
-            _ => Some("orange"),
+        let Some(tone) = rows
+            .stored
+            .get(address)
+            .and_then(|t| t.get(key))
+            .and_then(Value::as_str)
+        else {
+            return false;
         };
-        memo.insert(address.to_owned(), own);
-        Ok(own)
+        ready.push((address, tone));
     }
-}
-
-/// A stored tone as one of the rollup tones. Another stored value counts as blue.
-fn stored_tone(tone: &str) -> &'static str {
-    PRIORITY.into_iter().find(|t| *t == tone).unwrap_or("blue")
+    for (address, tone) in ready {
+        tones
+            .entry(address)
+            .or_default()
+            .insert(key.to_owned(), json!(tone));
+    }
+    true
 }

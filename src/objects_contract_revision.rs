@@ -178,29 +178,46 @@ pub(crate) fn validate_title_length(w: &Workspace, cmd: &Command) -> Result<()> 
 /// `validate_changed` once after the loop.
 pub fn validate_step(w: &Workspace, before: &Workspace, command: &Command) -> Result<()> {
     let rev = |s: &Workspace| s.tree_schema.last().map(|r| r.revision);
-    if rev(w) == rev(before)
-        && w.object_aliases == before.object_aliases
-        && let Command::SaveObject(crate::commands::SaveObjectOp { kind, id, .. }) = command
-        && let Some(schema_rev) = w.tree_schema.last()
-    {
-        let types = &schema_rev.types;
-        let key = resolve_address(w, &address(kind, id)).to_owned();
-        if let Some(o) = w.objects.get(&key).filter(|o| o.current().present) {
-            validate_one(types, w, &key, o)?;
-            if let Some(parent) = o.current().parent.as_deref() {
-                let pkey = resolve_address(w, parent).to_owned();
-                if let Some(po) = w.objects.get(&pkey).filter(|po| {
-                    po.current().present
-                        && before
-                            .objects
-                            .get(&pkey)
-                            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, po))
-                }) {
-                    validate_one(types, w, &pkey, po)?;
+    if rev(w) == rev(before) && w.object_aliases == before.object_aliases {
+        match command {
+            Command::Note { .. }
+            | Command::WithdrawNote { .. }
+            | Command::Attach { .. }
+            | Command::Detach { .. }
+            | Command::ArchiveObject { .. } => return Ok(()),
+            Command::RestoreObject { target, .. } => {
+                if let Some(schema_rev) = w.tree_schema.last() {
+                    let key = resolve_address(w, target).to_owned();
+                    if let Some(o) = w.objects.get(&key).filter(|o| o.current().present) {
+                        validate_one(&schema_rev.types, w, &key, o)?;
+                    }
+                    return Ok(());
                 }
             }
+            Command::SaveObject(crate::commands::SaveObjectOp { kind, id, .. }) => {
+                if let Some(schema_rev) = w.tree_schema.last() {
+                    let types = &schema_rev.types;
+                    let key = resolve_address(w, &address(kind, id)).to_owned();
+                    if let Some(o) = w.objects.get(&key).filter(|o| o.current().present) {
+                        validate_one(types, w, &key, o)?;
+                        if let Some(parent) = o.current().parent.as_deref() {
+                            let pkey = resolve_address(w, parent).to_owned();
+                            if let Some(po) = w.objects.get(&pkey).filter(|po| {
+                                po.current().present
+                                    && before
+                                        .objects
+                                        .get(&pkey)
+                                        .is_none_or(|old| !std::sync::Arc::ptr_eq(old, po))
+                            }) {
+                                validate_one(types, w, &pkey, po)?;
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+            _ => {}
         }
-        return Ok(());
     }
     validate_changed(w, before)
 }

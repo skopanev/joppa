@@ -130,12 +130,15 @@ pub fn check_save(
     if w.objects.get(key).is_some_and(same_parent) {
         return Ok(());
     }
-    let kinds = kinds(w);
-    let siblings = w
-        .objects
-        .iter()
-        .filter(|(a, o)| a.as_str() != key && kinds.contains(&o.kind) && same_parent(o))
-        .count();
+    let mut siblings = 0usize;
+    for k in kinds(w) {
+        let (lo, hi) = (format!("{k}:"), format!("{k};"));
+        siblings += w
+            .objects
+            .range(lo..hi)
+            .filter(|(a, o)| a.as_str() != key && same_parent(o))
+            .count();
+    }
     ensure!(
         siblings < rules.max_tests,
         "a criterion lists at most {} tests",

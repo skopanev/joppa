@@ -156,9 +156,6 @@ pub(super) async fn narrow(
     .await
 }
 
-/// The conditions of each read: the workspace $1, the archived nodes with $2 and the types $3.
-const COMMON: &str =
-    "o.workspace=$1 AND (o.present OR $2) AND ($3::text[] IS NULL OR o.kind=ANY($3::text[]))";
 /// The values of an empty field.
 const NONE: &str = "'null'::jsonb,'\"\"'::jsonb,'[]'::jsonb,'{}'::jsonb";
 

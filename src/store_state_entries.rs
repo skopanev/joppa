@@ -1,5 +1,7 @@
 //! Part of `store_state`: `entries` and the items after it, moved from store_state.rs unchanged.
 use super::*;
+#[path = "store_state_req_diff.rs"]
+mod req_diff;
 
 pub(crate) type Entries = BTreeMap<(String, String), Value>;
 
@@ -82,16 +84,26 @@ pub(crate) fn affected(
             .map(|(k, b)| (k.as_str(), b))
             .collect();
     }
-    // Each object under a revised requirement changes: the walk below the changed keys
-    // reaches each object whose verification context the requirement is.
+    // A requirement revision that only edited or added criteria affects only those criteria
+    // when no legacy verification run, issue, confirmation, or acceptance changed.
     for (req, q) in &state.requirements {
         let old = previous.requirements.get(req);
         if !old.is_some_and(|old| std::sync::Arc::ptr_eq(q, old)) && differs(q, old)? {
-            let address = crate::objects::requirement_address(req);
-            for w in [previous, state] {
-                changed.insert(crate::objects::resolve_address(w, &address).to_owned());
+            if let Some(acs) = req_diff::ac_only_diff(q, old) {
+                for ac in acs {
+                    let addr = crate::objects::criterion_address(&ac);
+                    for w in [previous, state] {
+                        changed.insert(crate::objects::resolve_address(w, &addr).to_owned());
+                    }
+                    changed.insert(addr);
+                }
+            } else {
+                let address = crate::objects::requirement_address(req);
+                for w in [previous, state] {
+                    changed.insert(crate::objects::resolve_address(w, &address).to_owned());
+                }
+                changed.insert(address);
             }
-            changed.insert(address);
         }
     }
     for (key, t) in &state.task_process {

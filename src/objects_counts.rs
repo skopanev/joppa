@@ -127,6 +127,7 @@ pub async fn count_objects(
     log_span(
         if keys.is_empty() { "count" } else { "group_by" },
         &workspace,
+        filter,
         bind_ms,
         query_ms,
         started.elapsed().as_millis(),
@@ -176,10 +177,38 @@ fn tone(bound: &crate::node_filter::Bound) -> String {
     }
 }
 
-fn log_span(mode: &str, workspace: &str, bind_ms: u128, query_ms: u128, total_ms: u128) {
-    if total_ms >= 500 {
-        eprintln!(
-            "joppa: span objects mode={mode} workspace={workspace} bind_ms={bind_ms} query_ms={query_ms} total_ms={total_ms}"
-        );
+fn log_span(
+    mode: &str,
+    workspace: &str,
+    f: &crate::node_filter::NodeFilter,
+    bind_ms: u128,
+    query_ms: u128,
+    total_ms: u128,
+) {
+    if total_ms < 500 {
+        return;
     }
+    let flags: Vec<&str> = [
+        (f.parent.is_some() || f.parents.is_some(), "parent"),
+        (f.kinds.is_some(), "kind"),
+        (f.data.is_some(), "data"),
+        (f.not_data.is_some(), "not_data"),
+        (f.has_tests.is_some(), "has_tests"),
+        (f.comment_prefix.is_some(), "comment"),
+        (f.blocked.is_some(), "blocked"),
+        (f.sets.is_set(), "sets"),
+        (f.changed.is_some(), "changed"),
+        (f.range.is_some(), "range"),
+        (f.empty.is_some(), "empty"),
+        (f.filled.is_some(), "filled"),
+        (!f.children.is_empty(), "children"),
+        (f.tiers.is_some(), "tiers"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    eprintln!(
+        "joppa: span objects mode={mode} workspace={workspace} flags={} bind_ms={bind_ms} query_ms={query_ms} total_ms={total_ms}",
+        flags.join(","),
+    );
 }

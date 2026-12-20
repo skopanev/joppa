@@ -61,10 +61,16 @@ pub fn archive(
     if !w.replaying {
         archive_gate::check(w, &target, false)?;
     }
-    let has_live_children = w
-        .objects
-        .values()
-        .any(|o| o.current().parent.as_ref() == Some(&target) && o.current().present);
+    let can_have_children = !w.schema_migrated
+        || schema(w)
+            .types
+            .values()
+            .any(|t| t.parents.iter().any(|p| p == kind || p == "*"));
+    let has_live_children = !w.replaying
+        && can_have_children
+        && w.objects
+            .values()
+            .any(|o| o.current().parent.as_ref() == Some(&target) && o.current().present);
     // A stored archive passed this check when its done and retired Tasks did not count.
     ensure!(
         w.replaying || !has_live_children,

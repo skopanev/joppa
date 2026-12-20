@@ -1,7 +1,7 @@
 //! Part of `ac_tests_status`: the reset boundary of a criterion.
 
 /// The latest change at or above a criterion, from `Workspace::criterion_boundaries`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Boundary {
     /// No change reset the criterion: every report counts.
     None,

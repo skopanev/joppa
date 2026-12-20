@@ -182,3 +182,37 @@ pub(in crate::store) fn tag_from_fields(fields: Option<&Value>, keys: &[String])
     }
     Some(tag)
 }
+
+/// True when a report/result `tag` can count for a concrete dimension combination `combo`.
+pub(in crate::store) fn tag_matches(tag: &DimTag, combo: &DimTag) -> bool {
+    tag.len() == combo.len() && tag.iter().zip(combo).all(|(t, c)| t.is_none() || t == c)
+}
+
+/// Convert a dimension combination map (`field -> value`) to a `DimTag` ordered by `keys`.
+pub(in crate::store) fn combo_tag(combo: &BTreeMap<String, String>, keys: &[String]) -> DimTag {
+    keys.iter().map(|k| combo.get(k).cloned()).collect()
+}
+
+/// Concrete combinations touched by `report_ids`, or `None` if any report has unknown dims.
+pub(in crate::store) fn touched_combos(
+    report_dims: &ReportDimsMap,
+    report_ids: &[i64],
+    keys: &[String],
+    combos: &[BTreeMap<String, String>],
+) -> Option<(Vec<DimTag>, BTreeSet<String>)> {
+    let mut seen_tags: Vec<DimTag> = vec![];
+    for id in report_ids {
+        let tags = possible_dims(report_dims.get(id), keys)?;
+        seen_tags.extend(tags);
+    }
+    let mut tags = vec![];
+    let mut json_keys = BTreeSet::new();
+    for combo in combos {
+        let ct = combo_tag(combo, keys);
+        if seen_tags.iter().any(|t| tag_matches(t, &ct)) {
+            tags.push(ct);
+            json_keys.insert(crate::filter_dimensions::key(combo));
+        }
+    }
+    Some((tags, json_keys))
+}

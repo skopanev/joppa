@@ -160,7 +160,8 @@ async fn direct_children(
     Ok(rows.iter().map(|r| r.get(0)).collect())
 }
 
-/// Workspace-wide direct-parent lookup for `has_parent` and `no_parent`.
+/// Workspace-wide direct-parent lookup for `has_parent` and `no_parent`. Materializes matching
+/// parents first so children resolve via `objects_children (workspace, parent)`.
 pub(super) async fn kids_all(
     client: &impl GenericClient,
     workspace: &str,
@@ -170,13 +171,24 @@ pub(super) async fn kids_all(
     match_archived: bool,
 ) -> Result<BTreeSet<String>> {
     let bound = Box::pin(sql::plain(client, workspace, parent, false, sub_allow)).await?;
+    if bound.is_empty() {
+        return Ok(BTreeSet::new());
+    }
     let child = if allow_archived { "TRUE" } else { "c.present" };
     let present = if match_archived { "TRUE" } else { "o.present" };
     let query = format!(
-        "SELECT c.address FROM joppa.objects c
-         LEFT JOIN joppa.object_aliases a ON a.workspace = c.workspace AND a.address = c.parent
-         JOIN joppa.objects o ON o.workspace = c.workspace AND o.address = COALESCE(a.target, c.parent)
-         WHERE c.workspace = $1 AND {child} AND {present} AND {}",
+        "WITH p AS MATERIALIZED (
+            SELECT o.address FROM joppa.objects o
+            WHERE o.workspace = $1 AND {present} AND {}
+         ), keys(key) AS (
+            SELECT p.address FROM p
+            UNION
+            SELECT a.address FROM p
+            JOIN joppa.object_aliases a ON a.workspace = $1 AND a.target = p.address
+         )
+         SELECT c.address FROM joppa.objects c
+         JOIN keys k ON c.parent = k.key
+         WHERE c.workspace = $1 AND {child}",
         bound.clause(2)
     );
     let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];

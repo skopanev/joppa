@@ -1,8 +1,9 @@
 //! Cached SQL reads for `changed`, `empty`, and `filled` filters.
-//! Reuses the shared snapshot memo (`node_filter_memo.rs`) for singleflight deduplication
-//! and uses `objects_data_assignee` for `assignee` presence checks.
+//! Reuses the shared snapshot memo (`node_filter_memo.rs`), emits literal `o.present` and
+//! optional `o.kind=ANY(...)` so generic plans keep partial indexes, and uses
+//! `objects_data_assignee` for `assignee` presence checks.
 use super::super::memo;
-use super::{COMMON, Changed, Kept, NONE};
+use super::{Changed, Kept, NONE};
 use anyhow::Result;
 use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
@@ -21,11 +22,12 @@ pub(super) async fn changed(
 ) -> Result<BTreeSet<String>> {
     let key = format!("changed {workspace} {archived} {kinds:?} {changed:?}");
     let full = async {
-        let mut params: Vec<&(dyn ToSql + Sync)> =
-            vec![&workspace, &archived, kinds, &changed.field];
+        let present = if archived { "TRUE" } else { "o.present" };
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &changed.field];
         let mut sql = format!(
-            "SELECT f.address FROM joppa.field_changes f JOIN joppa.objects o ON o.workspace=f.workspace AND o.address=f.address WHERE {COMMON} AND f.workspace=$1 AND f.field=$4"
+            "SELECT f.address FROM joppa.field_changes f JOIN joppa.objects o ON o.workspace=f.workspace AND o.address=f.address WHERE o.workspace=$1 AND {present} AND f.workspace=$1 AND f.field=$2"
         );
+        push_kinds(&mut sql, &mut params, kinds);
         for (operator, time) in &changed.bounds {
             params.push(time);
             sql.push_str(&format!(
@@ -56,16 +58,20 @@ pub(super) async fn empty_filled(
     let mut rest: Vec<(&Vec<String>, bool)> = tests.to_vec();
     if !archived && !assignee_computed(client, workspace).await? {
         let is_assignee = |p: &Vec<String>| p.len() == 1 && p[0] == "assignee";
-        if rest.len() == 1 && is_assignee(rest[0].0) && rest[0].1 {
-            let filled =
-                filled_assignee(client, workspace, kinds, kept.only().or(outer_within)).await?;
-            return Ok(kept.skip(filled));
+        let want_empty = rest.iter().any(|(p, empty)| is_assignee(p) && *empty);
+        let want_filled = rest.iter().any(|(p, empty)| is_assignee(p) && !*empty);
+        if want_empty && want_filled {
+            return Ok(kept.keep(BTreeSet::new()));
         }
-        if rest.iter().any(|(p, empty)| is_assignee(p) && !*empty) {
+        if want_empty || want_filled {
             let filled =
                 filled_assignee(client, workspace, kinds, kept.only().or(outer_within)).await?;
-            kept = kept.keep(filled);
-            rest.retain(|(p, empty)| !is_assignee(p) || *empty);
+            kept = if want_filled {
+                kept.keep(filled)
+            } else {
+                kept.skip(filled)
+            };
+            rest.retain(|(p, _)| !is_assignee(p));
             if rest.is_empty() || kept.only().is_some_and(BTreeSet::is_empty) {
                 return Ok(kept);
             }
@@ -108,10 +114,7 @@ async fn filled_assignee(
             "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND o.present AND {}>'' AND NOT COALESCE(o.document->'data'->'assignee','null'::jsonb) IN ({NONE})",
             crate::node_filter::ASSIGNEE
         );
-        if let Some(kinds) = kinds {
-            params.push(kinds);
-            sql.push_str(" AND o.kind=ANY($2::text[])");
-        }
+        push_kinds(&mut sql, &mut params, kinds);
         let rows = client.query(&sql, &params).await?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
     };
@@ -130,9 +133,13 @@ async fn query_ef(
     tests: &[(&Vec<String>, bool)],
     within: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>> {
+    let present = if archived { "TRUE" } else { "o.present" };
+    let rel_present = if archived { "TRUE" } else { "t.present" };
     let ids: Option<Vec<&String>> = within.map(|set| set.iter().collect());
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived, kinds];
-    let mut sql = format!("SELECT o.address FROM joppa.objects o WHERE {COMMON}");
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
+    let mut sql =
+        format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present}");
+    push_kinds(&mut sql, &mut params, kinds);
     if let Some(ref ids) = ids {
         params.push(ids);
         sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
@@ -142,7 +149,7 @@ async fn query_ef(
             params.push(&path[1]);
             let not = if *empty { "NOT " } else { "" };
             sql.push_str(&format!(
-                " AND {not}EXISTS (SELECT 1 FROM joppa.object_links l LEFT JOIN joppa.object_aliases a ON a.workspace=l.workspace AND a.address=l.target JOIN joppa.objects t ON t.workspace=l.workspace AND t.address=COALESCE(a.target,l.target) WHERE l.workspace=o.workspace AND l.relation=${}::text AND l.source=o.address AND (t.present OR $2))",
+                " AND {not}EXISTS (SELECT 1 FROM joppa.object_links l LEFT JOIN joppa.object_aliases a ON a.workspace=l.workspace AND a.address=l.target JOIN joppa.objects t ON t.workspace=l.workspace AND t.address=COALESCE(a.target,l.target) WHERE l.workspace=o.workspace AND l.relation=${}::text AND l.source=o.address AND {rel_present})",
                 params.len()
             ));
             continue;
@@ -160,4 +167,20 @@ async fn query_ef(
     }
     let rows = client.query(&sql, &params).await?;
     Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
+/// Emit `o.kind=$N` for a single kind so generic plans keep `objects_kind`, else `ANY`.
+fn push_kinds<'a>(
+    sql: &mut String,
+    params: &mut Vec<&'a (dyn ToSql + Sync)>,
+    kinds: &'a Option<Vec<String>>,
+) {
+    let Some(kinds) = kinds else { return };
+    if let [one] = kinds.as_slice() {
+        params.push(one);
+        sql.push_str(&format!(" AND o.kind=${}", params.len()));
+    } else {
+        params.push(kinds);
+        sql.push_str(&format!(" AND o.kind=ANY(${}::text[])", params.len()));
+    }
 }

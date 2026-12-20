@@ -15,25 +15,20 @@ pub(crate) fn typed_save(
     key: &str,
     old: &Option<Object>,
 ) -> Result<()> {
-    let Command::SaveObject(crate::commands::SaveObjectOp {
-        id,
-        kind,
-        parent,
-        data,
-        reason,
-        ..
-    }) = command
-    else {
+    let Command::SaveObject(op) = command else {
         bail!("save_object required")
     };
-    let parent = &parent
+    let (id, kind, data, reason) = (&op.id, &op.kind, &op.data, &op.reason);
+    let parent = &op
+        .parent
         .as_deref()
-        .map(|key| resolve_address(w, key).to_owned());
+        .map(|k| resolve_address(w, k).to_owned());
     let criterion = schema(w).types[kind].role == "ac";
     if let Some(cmd) = typed_command(w, kind, id, parent.as_deref(), data, reason)? {
-        let snapshot = Snapshot::of(w, Some(key));
         // A criterion that moves to another requirement leaves the old one first.
         let out = criterion_move_out(w, kind, id, &cmd, reason)?;
+        let track = ReviseTrack::for_revise(w, &cmd, out.as_ref());
+        let snapshot = track.is_none().then(|| Snapshot::of(w, Some(key)));
         // The shared set is copied only when it changes.
         if w.document_overrides.contains(key) {
             std::sync::Arc::make_mut(&mut w.document_overrides).remove(key);
@@ -52,16 +47,18 @@ pub(crate) fn typed_save(
         let spec_reason = (criterion
             && commands::rule_applies(w, commands::CRITERION_SAVE_REASON, position))
         .then(|| format!("Criterion {key} changed: {reason}"));
-        let scope = snapshot.scope(w);
-        let reason = spec_reason.as_deref();
+        let scope = track
+            .map(|t| t.finish(w, false))
+            .or_else(|| snapshot.as_ref().and_then(|s| s.scope(w)));
+        let flags = (siblings, own_requirements);
         sync_with(
             w,
             actor,
             &cmd,
             position,
             at,
-            (siblings, own_requirements),
-            reason,
+            flags,
+            spec_reason.as_deref(),
             scope.as_ref(),
         );
     } else {

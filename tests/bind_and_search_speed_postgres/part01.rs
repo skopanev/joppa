@@ -1,5 +1,5 @@
-use super::{db, exec, list_addrs, plan_lines, save, seed_bind_workspace};
-use anyhow::{Result, ensure};
+use super::{db, exec, list_addrs, plan_generic, plan_lines, save, seed_bind_workspace};
+use anyhow::{Context, Result, ensure};
 use joppa::node_filter::NodeFilter;
 use joppa::store;
 use serde_json::json;
@@ -21,7 +21,7 @@ async fn one_read_runs_each_filter_once_and_keeps_the_same_nodes() -> Result<()>
     let mut conn = pool.get().await?;
     conn.execute(
         "INSERT INTO joppa.objects(workspace,address,kind,local_id,revision,present,title,owner,description,document_at,document,signal,process,computed)
-         SELECT $1,'ac:pad'||g,'ac','pad'||g,1,true,'P'||g,'owner','','2026-01-01T00:00:00Z',jsonb_build_object('data',jsonb_build_object('title','P'||g,'stage','other')),'{}'::jsonb,'{}'::jsonb,'{}'::jsonb
+         SELECT $1,'ac:pad'||g,CASE WHEN g<=100 THEN 'ac' ELSE 'pad'||(g%20) END,'pad'||g,1,g>500,'P'||g,'owner','','2026-01-01T00:00:00Z',jsonb_build_object('data',jsonb_build_object('title','P'||g,'stage','other')),'{}'::jsonb,'{}'::jsonb,'{}'::jsonb
          FROM generate_series(1,3000) g",
         &[&ws],
     )
@@ -45,6 +45,18 @@ async fn one_read_runs_each_filter_once_and_keeps_the_same_nodes() -> Result<()>
         p3.contains("objects_computed_contains") && p3.contains("objects_data_contains"),
         "{p3}"
     );
+    // Generic plan keeps a partial (workspace, kind) index without COMMON wrappers, and kids_all uses objects_children.
+    let ef_sql = "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND o.present AND o.kind=$2 AND COALESCE((o.document->'data' || o.computed) #> $3::text[],'null'::jsonb) IN ('null'::jsonb,'\"\"'::jsonb,'[]'::jsonb,'{}'::jsonb)";
+    let p4 = plan_generic(&mut conn, ef_sql, &format!("('{ws}', 'ac', ARRAY['tags'])")).await?;
+    ensure!(
+        (p4.contains("objects_kind") || p4.contains("objects_inbox"))
+            && p4.contains("kind = $2")
+            && !p4.contains("Filter: (present"),
+        "{p4}"
+    );
+    let kids_sql = "WITH p AS MATERIALIZED (SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND o.present AND o.kind=ANY($2::text[])), keys(key) AS (SELECT p.address FROM p UNION SELECT a.address FROM p JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=p.address) SELECT c.address FROM joppa.objects c JOIN keys k ON c.parent=k.key WHERE c.workspace=$1 AND c.present";
+    let p5 = plan_lines(&mut conn, kids_sql, &[&ws, &vec!["requirement"]]).await?;
+    ensure!(p5.contains("objects_children"), "{p5}");
     // With >2000 rows present, repeated filters across tiers hit workspace memo and run SQL once.
     let rep_tiers = NodeFilter::parse(&json!({
         "tiers": [
@@ -52,6 +64,11 @@ async fn one_read_runs_each_filter_once_and_keeps_the_same_nodes() -> Result<()>
             {"kind":"ac","not_data":{"stage":"todo"},"has_tests":true,"empty":["assignee"]}
         ]
     }))?;
+    conn.batch_execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+        .await
+        .context(
+            "pg_stat_statements extension requires shared_preload_libraries=pg_stat_statements",
+        )?;
     conn.batch_execute("SELECT pg_stat_statements_reset()")
         .await?;
     let _ = store::compact_list(&pool, &ws, "bot", &rep_tiers, 50, None, false).await?;
@@ -92,6 +109,16 @@ async fn one_read_runs_each_filter_once_and_keeps_the_same_nodes() -> Result<()>
             json!({"kind":"ac","filled":["assignee","tags"]}),
             false,
             vec!["ac:a1"],
+        ),
+        (
+            json!({"kind":"ac","empty":["assignee","tags"]}),
+            false,
+            vec!["ac:a2"],
+        ),
+        (
+            json!({"kind":"ac","has_parent":{"kind":"requirement","data":{"stage":"done"}}}),
+            false,
+            vec!["ac:a1", "ac:a2"],
         ),
         (
             json!({"kind":"ac","not_data":{"stage":"done"}}),

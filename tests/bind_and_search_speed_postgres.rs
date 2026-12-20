@@ -58,6 +58,30 @@ pub(crate) async fn plan_lines(
         .join("\n"))
 }
 
+pub(crate) async fn plan_generic(
+    conn: &mut deadpool_postgres::Object,
+    prepare_sql: &str,
+    execute_sql: &str,
+) -> Result<String> {
+    let tx = conn.build_transaction().read_only(true).start().await?;
+    tx.batch_execute(
+        "SET LOCAL enable_seqscan = off; SET LOCAL plan_cache_mode = force_generic_plan",
+    )
+    .await?;
+    tx.batch_execute(&format!("PREPARE p_gen AS {prepare_sql}"))
+        .await?;
+    let rows = tx
+        .query(&format!("EXPLAIN EXECUTE p_gen{execute_sql}"), &[])
+        .await?;
+    tx.batch_execute("DEALLOCATE p_gen").await?;
+    tx.commit().await?;
+    Ok(rows
+        .iter()
+        .map(|r| r.get::<_, String>(0))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 pub(crate) async fn list_addrs(
     pool: &deadpool_postgres::Pool,
     ws: &str,

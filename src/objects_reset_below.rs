@@ -45,10 +45,17 @@ pub(crate) fn reset_below(w: &mut Workspace, roots: &[String], at: &str) -> Resu
         for &r in &root_set {
             memo.insert(r, true);
         }
-        for (key, o) in &w.objects {
-            if o.current().present && is_counted(&o.kind) && under_roots(w, key.as_str(), &mut memo)
-            {
-                criteria.push(key.clone());
+        let counted_kinds: Vec<&str> = types
+            .iter()
+            .filter(|(_, t)| t.role == "ac" || t.role == crate::test_nodes::ROLE)
+            .map(|(k, _)| k.as_str())
+            .collect();
+        for kind in counted_kinds {
+            let (lo, hi) = (format!("{kind}:"), format!("{kind};"));
+            for (key, o) in w.objects.range(lo..hi) {
+                if o.current().present && under_roots(w, key.as_str(), &mut memo) {
+                    criteria.push(key.clone());
+                }
             }
         }
     }
