@@ -193,7 +193,7 @@ async fn a_100_operation_write_key_batch_updates_test_fields_while_keeping_ac_gr
         &server.root,
         &raw_key,
         "joppa_batch",
-        json!({"request_id":"wk-batch-100","alias":"crew-backfill","operations":update_ops}),
+        json!({"request_id":"wk-batch-100","alias":"team-backfill","operations":update_ops}),
     )
     .await?;
     ensure!(
