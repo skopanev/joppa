@@ -48,7 +48,16 @@ case ${JOPPA_TEST_ADMIN_URL%%\?*} in
   *://*/*) ;;
   *) echo 'lane-test: JOPPA_TEST_ADMIN_URL needs a database path' >&2; exit 2 ;;
 esac
-lane=$(printf '%s' "${MEDULLA_RUN_ID:?MEDULLA_RUN_ID is required so lanes never share a database}" | tr -c 'a-zA-Z0-9_' '_' | cut -c1-32)
+run_id=${JOPPA_RUN_ID:-}
+if [ -z "$run_id" ]; then
+  while IFS= read -r var; do
+    if [ -n "${!var:-}" ]; then
+      run_id=${!var}
+      break
+    fi
+  done < <({ compgen -v | grep '_RUN_ID$' || true; } | sort)
+fi
+lane=$(printf '%s' "${run_id:?JOPPA_RUN_ID is required so lanes never share a database}" | tr -c 'a-zA-Z0-9_' '_' | cut -c1-32)
 base=${JOPPA_TEST_ADMIN_URL%%\?*}
 query=${JOPPA_TEST_ADMIN_URL#"$base"}
 scratch=$(mktemp -d)

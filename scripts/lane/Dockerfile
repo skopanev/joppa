@@ -1,7 +1,8 @@
-# Lane image for Crew work on Joppa: Rust, the PostgreSQL client, Node and Playwright Chromium.
+# Lane image for Joppa tests: Rust, the PostgreSQL client, Node and Playwright Chromium.
 # The base is Debian 13 with Node 24. The runtime user stays uid 501. Build on the host:
-#   docker build -t medulla-crew-joppa:latest -f scripts/lane/Dockerfile scripts/lane
-FROM medulla-crew:latest
+#   docker build --build-arg BASE_IMAGE=<base-image> -t joppa-lane:latest -f scripts/lane/Dockerfile scripts/lane
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
 USER root
 ARG RUST_VERSION=1.90.0
 ARG PLAYWRIGHT_VERSION=1.64.0

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Serialize Rust commands and lane checks across Joppa lanes.
 set -euo pipefail
-export PATH="/usr/local/cargo/bin:/home/medulla/.bun/bin:$PATH"
+export PATH="/usr/local/cargo/bin:${HOME:-/root}/.bun/bin:$PATH"
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 common_git=$(git rev-parse --path-format=absolute --git-common-dir)
@@ -33,6 +33,30 @@ if [ "$(uname -s)" != Linux ]; then
     database=${JOPPA_TEST_DATABASE_URL:-}
     database=${database/@127.0.0.1:/@host.docker.internal:}
     database=${database/@localhost:/@host.docker.internal:}
+    run_id=${JOPPA_RUN_ID:-}
+    if [ -z "$run_id" ]; then
+        while IFS= read -r var; do
+            if [ -n "${!var:-}" ]; then
+                run_id=${!var}
+                break
+            fi
+        done < <({ compgen -v | grep '_RUN_ID$' || true; } | sort)
+    fi
+    run_id=${run_id:-host_$(date +%s)_$$}
+    build_image=${JOPPA_BUILD_IMAGE:-}
+    if [ -z "$build_image" ]; then
+        if docker image inspect joppa-lane:latest >/dev/null 2>&1; then
+            build_image=joppa-lane:latest
+        else
+            while IFS= read -r candidate; do
+                if docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$candidate" 2>/dev/null | grep -q '^PLAYWRIGHT_MODULE='; then
+                    build_image=$candidate
+                    break
+                fi
+            done < <({ docker images --format '{{.Repository}}:{{.Tag}}' | grep -E -- '-joppa:latest$' || true; })
+            build_image=${build_image:-joppa-lane:latest}
+        fi
+    fi
     exec docker run --rm --init --add-host=host.docker.internal:host-gateway \
         "${mounts[@]}" --workdir "$root" \
         --env JOPPA_BUILD_LOCK_DIR=/workspace/.joppa-tooling-lock \
@@ -40,8 +64,8 @@ if [ "$(uname -s)" != Linux ]; then
         --env "JOPPA_TEST_DATABASE_URL=$database" \
         --env GIT_OPTIONAL_LOCKS=0 \
         --env "JOPPA_REVIEW_BASE=${JOPPA_REVIEW_BASE:-}" \
-        --env "MEDULLA_RUN_ID=${MEDULLA_RUN_ID:-host_$(date +%s)_$$}" \
-        --entrypoint bun "${JOPPA_BUILD_IMAGE:-medulla-crew-joppa:latest}" run "$name" "$@"
+        --env "JOPPA_RUN_ID=$run_id" \
+        --entrypoint bun "$build_image" run "$name" "$@"
 fi
 if [ "${JOPPA_TEST_EXECUTION_ONLY:-0}" = 1 ]; then
     case "${1:-}" in
