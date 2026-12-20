@@ -10,12 +10,16 @@ pub(super) async fn same_as_rows(
     // This proof is not a load of the write: the counter stays as it was.
     crate::probe::STATE_LOADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     let (kept_json, rows_json) = (serde_json::to_value(kept)?, serde_json::to_value(&rows)?);
-    ensure!(
-        kept_json == rows_json && kept.unloaded_objects == rows.unloaded_objects,
-        "the kept state of {workspace} differs from its rows at {}",
-        first_difference(&kept_json, &rows_json, String::new())
-            .unwrap_or_else(|| "unloaded_objects".into())
-    );
+    let diff =
+        (kept_json != rows_json || kept.unloaded_objects != rows.unloaded_objects).then(|| {
+            first_difference(&kept_json, &rows_json, String::new())
+                .unwrap_or_else(|| "unloaded_objects".into())
+        });
+    drop((kept_json, rows_json, rows));
+    super::super::stream::trim_heap();
+    if let Some(path) = diff {
+        anyhow::bail!("the kept state of {workspace} differs from its rows at {path}");
+    }
     Ok(())
 }
 
