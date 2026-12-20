@@ -185,7 +185,7 @@ async fn a_search_without_all_versions_reads_no_revision_row() -> Result<()> {
     let (fake, endpoint) = world::provider().await?;
     let embedder = Embedder::new("test-only-key".into(), endpoint)?;
     let filter = node_filter::NodeFilter::default();
-    let search = async |flags: store::search::Flags| {
+    let search = async |query: &str, flags: store::search::Flags| {
         settle(&pool).await?;
         let documents = tuples_read(&pool, "search_documents").await?;
         let revisions = tuples_read(&pool, "search_revisions").await?;
@@ -193,7 +193,7 @@ async fn a_search_without_all_versions_reads_no_revision_row() -> Result<()> {
             &pool,
             "bot",
             &ws,
-            "zzqqxx",
+            query,
             &filter,
             50,
             Some(&embedder),
@@ -204,7 +204,7 @@ async fn a_search_without_all_versions_reads_no_revision_row() -> Result<()> {
         Ok::<_, anyhow::Error>((reply, read))
     };
     let flags = store::search::Flags::default();
-    let (reply, read) = search(flags).await?;
+    let (reply, read) = search("zzqqxx", flags).await?;
     println!(
         "{}",
         json!({"revision_rows_read":read,"mode":reply["mode"],"total":reply["total"]})
@@ -221,7 +221,7 @@ async fn a_search_without_all_versions_reads_no_revision_row() -> Result<()> {
         &pool,
         "bot",
         &ws,
-        "zzqqxx",
+        "zzqqxxpage",
         &filter,
         50,
         Some(&embedder),
@@ -234,7 +234,7 @@ async fn a_search_without_all_versions_reads_no_revision_row() -> Result<()> {
         all_versions: true,
         ..flags
     };
-    let (_, read) = search(all).await?;
+    let (_, read) = search("zzqqxxall", all).await?;
     ensure!(read > 0, "the control search read no revision row");
     ensure!(
         fake.calls.load(std::sync::atomic::Ordering::SeqCst) == 3,
