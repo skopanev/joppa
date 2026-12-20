@@ -167,6 +167,7 @@ async fn concurrent_searches_after_a_single_save_build_only_the_changed_object()
         .await?;
     let mut inserts = 0i64;
     let mut state_scans = 0i64;
+    let mut narrow_loads = 0i64;
     for r in &stmts {
         let (q, calls): (String, i64) = (r.get(0), r.get(1));
         if q.contains("insert into joppa.search_documents") {
@@ -175,8 +176,14 @@ async fn concurrent_searches_after_a_single_save_build_only_the_changed_object()
         if q.contains("from joppa.state_entries s left join compact") {
             state_scans += calls;
         }
+        if q.contains("from joppa.state_entries where workspace=") && q.contains("section in (") {
+            narrow_loads += calls;
+        }
     }
     ensure!(inserts == 1, "expected 1 incremental INSERT, got {inserts}");
-    ensure!(state_scans == 1, "expected 1 state_entries scan across 8 searches, got {state_scans}");
+    ensure!(
+        state_scans == 0 && narrow_loads == 1,
+        "expected 0 full scans and 1 narrow load across 8 searches, got scans={state_scans}, narrow={narrow_loads}"
+    );
     Ok(())
 }

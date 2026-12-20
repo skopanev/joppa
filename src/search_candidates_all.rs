@@ -6,15 +6,14 @@ use super::{WordHit, keep, keep_rev, params};
 use crate::node_filter::Bound;
 use anyhow::Result;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use tokio_postgres::Transaction;
 
 const TERMS: &str = "(websearch_to_tsquery('simple',$2) || websearch_to_tsquery('english',$2) || websearch_to_tsquery('russian',$2))";
 
-struct Merged {
-    workspace: String,
-    kind: String,
-    local_id: String,
-    rev: i32,
+type Key = (String, String, String, i32);
+
+struct MergedVal {
     exact: bool,
     item: bool,
     title: String,
@@ -118,69 +117,76 @@ pub(super) async fn words(
         .batch_execute("SET LOCAL enable_seqscan = on; SET LOCAL jit = on")
         .await;
     let rows = rows?;
-    let mut merged: HashMap<(String, String, String, i32), Merged> =
-        HashMap::with_capacity(rows.len());
-    for row in rows {
-        let workspace: String = row.get(0);
-        let kind: String = row.get(1);
-        let local_id: String = row.get(2);
-        let rev: i32 = row.get(3);
-        let exact: bool = row.get(4);
-        let item: bool = row.get(5);
-        let title: String = row.get(6);
-        let rank: f32 = row.get(7);
-        let live: bool = row.get(8);
-        let present: bool = row.get(9);
-        let key = (workspace.clone(), kind.clone(), local_id.clone(), rev);
-        merged
-            .entry(key)
-            .and_modify(|e| {
-                e.exact |= exact;
-                e.item |= item;
-                if title > e.title {
-                    e.title = title.clone();
-                }
-                if rank > e.rank {
-                    e.rank = rank;
-                }
-                e.live |= live;
-                e.present &= present;
+    // Without title patterns, doc_matches (rev=-1) and rev_fts (PK) have distinct keys.
+    let mut list: Vec<(Key, MergedVal)> = if patterns.is_empty() {
+        rows.into_iter()
+            .map(|row| {
+                let key = (row.get(0), row.get(1), row.get(2), row.get(3));
+                let val = MergedVal {
+                    exact: row.get(4),
+                    item: row.get(5),
+                    title: row.get(6),
+                    rank: row.get(7),
+                    live: row.get(8),
+                    present: row.get(9),
+                };
+                (key, val)
             })
-            .or_insert(Merged {
-                workspace,
-                kind,
-                local_id,
-                rev,
-                exact,
-                item,
-                title,
-                rank,
-                live,
-                present,
-            });
-    }
-    let mut list: Vec<Merged> = merged.into_values().collect();
-    list.sort_unstable_by(|a, b| {
-        b.exact
-            .cmp(&a.exact)
-            .then_with(|| b.rank.total_cmp(&a.rank))
-            .then_with(|| b.live.cmp(&a.live))
-            .then_with(|| a.workspace.cmp(&b.workspace))
-            .then_with(|| a.kind.cmp(&b.kind))
-            .then_with(|| a.local_id.cmp(&b.local_id))
-            .then_with(|| a.rev.cmp(&b.rev))
+            .collect()
+    } else {
+        let mut merged: HashMap<Key, MergedVal> = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let key: Key = (row.get(0), row.get(1), row.get(2), row.get(3));
+            let val = MergedVal {
+                exact: row.get(4),
+                item: row.get(5),
+                title: row.get(6),
+                rank: row.get(7),
+                live: row.get(8),
+                present: row.get(9),
+            };
+            match merged.entry(key) {
+                Entry::Occupied(mut slot) => {
+                    let e = slot.get_mut();
+                    e.exact |= val.exact;
+                    e.item |= val.item;
+                    if val.title > e.title {
+                        e.title = val.title;
+                    }
+                    if val.rank > e.rank {
+                        e.rank = val.rank;
+                    }
+                    e.live |= val.live;
+                    e.present &= val.present;
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(val);
+                }
+            }
+        }
+        merged.into_iter().collect()
+    };
+    list.sort_unstable_by(|(ka, va), (kb, vb)| {
+        vb.exact
+            .cmp(&va.exact)
+            .then_with(|| vb.rank.total_cmp(&va.rank))
+            .then_with(|| vb.live.cmp(&va.live))
+            .then_with(|| ka.0.cmp(&kb.0))
+            .then_with(|| ka.1.cmp(&kb.1))
+            .then_with(|| ka.2.cmp(&kb.2))
+            .then_with(|| ka.3.cmp(&kb.3))
     });
     Ok(list
         .into_iter()
-        .map(|m| WordHit {
-            workspace: m.workspace,
-            kind: m.kind,
-            local_id: m.local_id,
-            rev: m.rev,
-            exact: m.exact,
-            item: m.item,
-            title: m.title,
-            present: Some(m.present),
+        .map(|((workspace, kind, local_id, rev), v)| WordHit {
+            workspace,
+            kind,
+            local_id,
+            rev,
+            exact: v.exact,
+            item: v.item,
+            title: v.title,
+            present: Some(v.present),
         })
         .collect())
 }

@@ -6,7 +6,6 @@
 //! document. A revision row that the current document already covers is not a candidate.
 use super::*;
 use crate::embeddings::{self, Embedder};
-use std::collections::BTreeMap;
 
 /// The scope of a search. Both flags are false by default. `offset` skips that many ranked
 /// results, so a cursor continues the same ranking. `lean` is the MCP read (ac:5za7xuyp): it
@@ -140,23 +139,11 @@ async fn rank(
     // A query in the form of an ID or an address reads its exact matches first: a match
     // answers with no provider request.
     if exact_form(query)
-        && let Some(reply) = answer(pool, actor, scope, words, None, "exact_match", 0).await?
+        && let Some(reply) = answer(pool, actor, scope, words, None, true).await?
     {
         return Ok(reply);
     }
-    let prompt = format!(
-        "Instruct: Given a product question, retrieve product requirements and acceptance criteria that answer it.\nQuery: {query}"
-    );
-    let t_embed = std::time::Instant::now();
-    let (vector, semantic) = match embedder {
-        Some(embedder) => match embedder.embed_query(&prompt, QUERY_EMBED_TIMEOUT).await? {
-            Some(v) => (Some(embeddings::literal(&v)?), "ready"),
-            None => (None, "unavailable"),
-        },
-        None => (None, "not_configured"),
-    };
-    let embed_ms = t_embed.elapsed().as_millis();
-    let reply = answer(pool, actor, scope, words, vector, semantic, embed_ms).await?;
+    let reply = answer(pool, actor, scope, words, embedder, false).await?;
     reply.context("a search without the exact form always answers")
 }
 

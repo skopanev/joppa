@@ -8,6 +8,9 @@ pub(crate) use entries::*;
 #[path = "store_state_current.rs"]
 mod current;
 pub(crate) use current::*;
+#[path = "store_state_search.rs"]
+mod search_load;
+pub(crate) use search_load::load_for_search;
 #[path = "store_state_project.rs"]
 mod project;
 pub(crate) use project::*;

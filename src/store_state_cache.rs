@@ -128,16 +128,27 @@ pub(super) async fn take(
     Ok((state, position, current_key))
 }
 
-/// The current state of `workspace` without taking it: a copy of the kept state when its key
-/// is current, else the rows. A search builder calls it under the search lock, so the state
-/// can be older than the next write, never newer than the rows.
-pub(super) async fn read(client: &impl GenericClient, workspace: &str) -> Result<(Workspace, u64)> {
+/// Return a copy of the kept state when its cache key matches the database, else None.
+pub(super) async fn try_read(
+    client: &impl GenericClient,
+    workspace: &str,
+) -> Result<Option<(Workspace, u64)>> {
     let kept = STATES.lock().unwrap().get(workspace);
     if let Some((kept_key, state)) = kept
         && let Some(key) = key(client, workspace).await?
         && kept_key == key
     {
-        return Ok((state, key.0 as u64));
+        return Ok(Some((state, key.0 as u64)));
+    }
+    Ok(None)
+}
+
+/// The current state of `workspace` without taking it: a copy of the kept state when its key
+/// is current, else the rows. A search builder calls it under the search lock, so the state
+/// can be older than the next write, never newer than the rows.
+pub(super) async fn read(client: &impl GenericClient, workspace: &str) -> Result<(Workspace, u64)> {
+    if let Some(found) = try_read(client, workspace).await? {
+        return Ok(found);
     }
     state_rows::current(client, workspace).await
 }

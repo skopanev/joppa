@@ -144,10 +144,12 @@ async fn cold_state_read_streams_sections_skips_summaries_and_caps_lru_at_100k_o
 
     let conn = pool.get().await?;
     let (objs_w1, summaries_w1): (i64, i64) = {
-        let r = conn.query_one(
-            "SELECT count(*) FILTER (WHERE section='objects'), count(*) FILTER (WHERE section='summaries') FROM joppa.state_entries WHERE workspace=$1",
-            &[&w1],
-        ).await?;
+        let r = conn
+            .query_one(
+                "SELECT count(*) FILTER (WHERE section='objects'), count(*) FILTER (WHERE section='summaries') FROM joppa.state_entries WHERE workspace=$1",
+                &[&w1],
+            )
+            .await?;
         (r.get(0), r.get(1))
     };
     ensure!(
@@ -176,19 +178,23 @@ async fn cold_state_read_streams_sections_skips_summaries_and_caps_lru_at_100k_o
         ensure!(write_ping(&pool, ws, tag).await? == want, "{why}");
     }
 
-    // Build search rows of W2 alone: W2 left STATES, so state_cache::read must reload W2 from DB.
-    let others = "DELETE FROM joppa.search_pending WHERE workspace <> $1";
-    conn.execute(others, &[&w2]).await?;
+    // Build search rows of W2 alone: W2 left STATES, so narrow pending build reads 0 full states.
+    conn.execute(
+        "DELETE FROM joppa.search_pending WHERE workspace <> $1",
+        &[&w2],
+    )
+    .await?;
     let loads_before_search = probe::read(&probe::STATE_LOADS);
     store::search_pending::pass(&pool).await?;
     ensure!(
-        probe::read(&probe::STATE_LOADS) - loads_before_search == 1,
-        "search read of evicted W2 must reload rows"
+        probe::read(&probe::STATE_LOADS) - loads_before_search == 0,
+        "narrow search build of evicted W2 must avoid full state reload"
     );
-
+    let doc: String = conn.query_one("SELECT content FROM joppa.search_documents WHERE workspace=$1 AND kind='domain' AND local_id='d0'", &[&w2]).await?.get(0);
+    ensure!(doc.contains("Ping 1"), "narrow build missed note: {doc}");
     ensure!(
         write_ping(&pool, &w2, "2").await? == (1, 0),
-        "evicted W2 must reload its rows on next write"
+        "evicted W2 must reload on next write"
     );
 
     let rss_cycle1 = linux_rss_kb();
@@ -209,15 +215,12 @@ async fn cold_state_read_streams_sections_skips_summaries_and_caps_lru_at_100k_o
     if let (Some(before), Some(c1), Some(after)) = (rss_before, rss_cycle1, linux_rss_kb()) {
         let steady_delta_kb = after - c1;
         println!(
-            "LRU 100k VmRSS before={before} kB, cycle1={c1} kB, after_3_cycles={after} kB, steady_delta={steady_delta_kb} kB"
+            "LRU 100k VmRSS before={before} kB, c1={c1} kB, after={after} kB, delta={steady_delta_kb} kB"
         );
-        ensure!(
-            after < 512_000,
-            "VmRSS {after} kB exceeded 500 MB across 110,000 objects and 8,000 notes"
-        );
+        ensure!(after < 512_000, "VmRSS {after} kB exceeded 500 MB");
         ensure!(
             steady_delta_kb < 49_152,
-            "VmRSS grew by {steady_delta_kb} kB (>= 48 MB) across two extra 60k-object LRU reload cycles"
+            "VmRSS grew by {steady_delta_kb} kB"
         );
     }
 
@@ -231,19 +234,16 @@ async fn cold_state_read_streams_sections_skips_summaries_and_caps_lru_at_100k_o
     conn.execute(reset, &[]).await?;
     ensure!(
         write_ping(&pool, &w1, "sql-rows").await? == (1, 0),
-        "W1 must reload cold to measure exact SQL rows"
+        "W1 must reload cold"
     );
     let r = conn
-        .query_one(
-            "SELECT rows, query FROM pg_stat_statements WHERE query LIKE '%FROM joppa.state_entries s LEFT JOIN compact%' LIMIT 1",
-            &[],
-        )
+        .query_one("SELECT rows, query FROM pg_stat_statements WHERE query LIKE '%FROM joppa.state_entries s LEFT JOIN compact%' LIMIT 1", &[])
         .await
         .context("state_entries query missing in pg_stat_statements")?;
     let (read_rows, state_sql): (i64, String) = (r.get(0), r.get(1));
     ensure!(
         state_sql.contains("AND s.section<>") && read_rows == non_summary_w1,
-        "expected {non_summary_w1} non-summary rows (skipping {summaries_w1} summaries), got {read_rows} on {state_sql}"
+        "expected {non_summary_w1}, got {read_rows}"
     );
     Ok(())
 }

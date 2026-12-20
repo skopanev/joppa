@@ -83,6 +83,7 @@ async fn p1_6_single_workspace_item_id_and_write_key_resolve_workspace() -> Resu
     .await?
     .map_err(anyhow::Error::msg)?;
     ensure!(read_b["address"] == "ac:a", "{read_b}");
+    store::search::build_now(&w_a.pool, &w_a.ws).await?;
     let search_all = mcp_bare(
         &w_a,
         &multi_tok,
@@ -185,6 +186,7 @@ async fn p1_7_search_title_boost_ranks_exact_substring_and_punctuation_hits_firs
         .await?;
     }
 
+    store::search::build_now(&w.pool, &w.ws).await?;
     let punct = mcp_ok(
         &w,
         &w.bot,

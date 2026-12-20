@@ -1,8 +1,8 @@
-//! Singleflight deduplication for concurrent identical query embedding requests.
+//! Singleflight deduplication and LRU cache for query embedding requests.
 //! Concurrent callers asking for the same prompt share one in-flight provider request.
-//! Once the leader finishes (or drops on timeout/cancellation), the in-flight slot clears.
-//! The vectors of the last KEPT prompts that the provider answered stay in memory, so a
-//! repeated prompt sends no request. A failure is not kept: the next search asks again.
+//! Once the leader finishes (or drops on timeout or cancellation), the in-flight slot clears.
+//! The cache keeps the KEPT most recently used prompt vectors in memory.
+//! A cache hit refreshes the recency of that prompt. A failure is not kept.
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
@@ -35,18 +35,23 @@ pub struct Leader {
 }
 
 impl QueryCache {
-    /// The kept vector of `key`.
+    /// Return the kept vector of `key` and mark `key` as most recently used.
     pub fn kept(&self, key: &str) -> Option<Vec<f32>> {
-        let done = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        done.0.get(key).cloned()
+        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        let (map, order) = &mut *done;
+        let vec = map.get(key).cloned()?;
+        touch(order, key);
+        Some(vec)
     }
 
-    /// Keep the vector of `key`. The oldest prompt leaves when KEPT prompts are kept.
+    /// Keep the vector of `key`. Evict the least recently used prompt above KEPT.
     pub fn keep(&self, key: &str, vector: &[f32]) {
         let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
         let (map, order) = &mut *done;
         if map.insert(key.to_owned(), vector.to_vec()).is_none() {
             order.push_back(key.to_owned());
+        } else {
+            touch(order, key);
         }
         while order.len() > KEPT {
             order.pop_front().map(|old| map.remove(&old));
@@ -67,6 +72,18 @@ impl QueryCache {
             inflight: self.inflight.clone(),
             finished: false,
         })
+    }
+}
+
+/// Move `key` to the back of the LRU queue when present and not already most recent.
+fn touch(order: &mut VecDeque<String>, key: &str) {
+    if order.back().map(String::as_str) == Some(key) {
+        return;
+    }
+    if let Some(pos) = order.iter().position(|k| k == key)
+        && let Some(item) = order.remove(pos)
+    {
+        order.push_back(item);
     }
 }
 
@@ -114,6 +131,19 @@ mod tests {
             Some(vec![9.0]),
             "a new vector replaces the old one"
         );
+    }
+
+    // ac:kvw67swp
+    #[test]
+    fn kept_hit_refreshes_lru_order() {
+        let cache = QueryCache::default();
+        for i in 0..KEPT {
+            cache.keep(&format!("q{i}"), &[i as f32]);
+        }
+        assert_eq!(cache.kept("q0"), Some(vec![0.0]));
+        cache.keep("fresh", &[999.0]);
+        assert_eq!(cache.kept("q0"), Some(vec![0.0]), "touched key stays warm");
+        assert_eq!(cache.kept("q1"), None, "untouched oldest key leaves");
     }
 
     // ac:dtov9c45

@@ -23,6 +23,9 @@ pub(super) const TRY_LOCK: &str = "SELECT pg_try_advisory_xact_lock(hashtextexte
 /// The pause after a write before the background pass builds the rows.
 const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// Maximum pending addresses that use the narrow state loader on a cache miss.
+const NARROW_LIMIT: usize = 500;
+
 /// Add the objects that the write from `base` to `position` reaches: `selected`, or every
 /// object. Search rows that were current at `base` stay current for the other objects. Rows
 /// that lagged without a pending object need every object.
@@ -61,9 +64,11 @@ pub(super) async fn build(client: &impl GenericClient, workspace: &str) -> Resul
         "DELETE FROM joppa.search_pending WHERE workspace=$1 AND position<=$2 RETURNING address";
     let mut addresses = BTreeSet::new();
     let mut had_move = false;
+    let mut board_pos = None;
     if let Some(board) = board {
         let (pos, canonical, prefix): (i64, String, String) =
             (board.get(0), board.get(1), board.get(2));
+        board_pos = Some(pos);
         let rows = client.query(sql, &[&workspace, &pos]).await?;
         if rows.is_empty() {
             return Ok(false);
@@ -83,15 +88,29 @@ pub(super) async fn build(client: &impl GenericClient, workspace: &str) -> Resul
             addresses.insert(ALL.into());
         }
     }
-    let (state, position) = super::state_cache::read(client, workspace).await?;
-    let rows = client.query(sql, &[&workspace, &(position as i64)]).await?;
-    if !had_move && addresses.is_empty() && rows.is_empty() {
-        return Ok(false);
-    }
-    for r in rows {
-        let address: String = r.get(0);
-        if address != MOVE {
-            addresses.insert(address);
+    let (state, position, drained) =
+        if let Some((state, position)) = super::state_cache::try_read(client, workspace).await? {
+            (state, position, false)
+        } else if let Some(pos) = board_pos
+            && !addresses.contains(ALL)
+            && addresses.len() <= NARROW_LIMIT
+        {
+            let state = state_rows::load_for_search(client, workspace, &addresses).await?;
+            (state, pos as u64, true)
+        } else {
+            let (state, position) = state_rows::current(client, workspace).await?;
+            (state, position, false)
+        };
+    if !drained {
+        let rows = client.query(sql, &[&workspace, &(position as i64)]).await?;
+        if !had_move && addresses.is_empty() && rows.is_empty() {
+            return Ok(false);
+        }
+        for r in rows {
+            let address: String = r.get(0);
+            if address != MOVE {
+                addresses.insert(address);
+            }
         }
     }
     let all = addresses.remove(ALL);

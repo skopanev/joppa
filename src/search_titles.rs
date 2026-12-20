@@ -30,29 +30,83 @@ pub(super) fn title_patterns(query: &str) -> Vec<String> {
     out
 }
 
+/// Precomputed query state for title boost scoring without per-row allocations.
+pub(in crate::store::search_query) struct TitleMatcher {
+    query: String,
+    words: Vec<(String, bool)>,
+}
+
+impl TitleMatcher {
+    /// Build a matcher for `query`. Queries shorter than 3 characters stay inactive.
+    pub(in crate::store::search_query) fn new(query: &str) -> Self {
+        let query = query.trim().to_lowercase();
+        if query.chars().count() < 3 {
+            return Self {
+                query: String::new(),
+                words: vec![],
+            };
+        }
+        let words = query
+            .split_whitespace()
+            .filter(|w| w.chars().count() >= 3)
+            .map(|w| (w.to_owned(), w.contains(['/', ':', '_'])))
+            .collect();
+        Self { query, words }
+    }
+
+    /// Return true when `query` can produce a non-zero title boost.
+    pub(in crate::store::search_query) fn is_active(&self) -> bool {
+        !self.query.is_empty()
+    }
+
+    /// Score `title` against the query using a reusable lowercase scratch buffer.
+    pub(in crate::store::search_query) fn score_with_buf(
+        &self,
+        title: &str,
+        buf: &mut String,
+    ) -> f64 {
+        if self.query.is_empty() {
+            return 0.0;
+        }
+        let trimmed = title.trim();
+        buf.clear();
+        if trimmed.is_ascii() {
+            buf.reserve(trimmed.len());
+            for b in trimmed.bytes() {
+                buf.push(b.to_ascii_lowercase() as char);
+            }
+        } else if !trimmed.contains('Σ') {
+            buf.reserve(trimmed.len());
+            for ch in trimmed.chars() {
+                for lo in ch.to_lowercase() {
+                    buf.push(lo);
+                }
+            }
+        } else {
+            buf.push_str(&trimmed.to_lowercase());
+        }
+        if buf.as_str() == self.query {
+            return 0.10;
+        }
+        if buf.contains(&self.query) {
+            return 0.035;
+        }
+        let all =
+            !self.words.is_empty() && self.words.iter().all(|(w, _)| buf.contains(w.as_str()));
+        let token = self
+            .words
+            .iter()
+            .any(|(w, special)| *special && buf.contains(w.as_str()));
+        if all || token { 0.025 } else { 0.0 }
+    }
+}
+
 /// The score that a title adds for `query`: 0.10 for the same text, 0.035 when it holds the
 /// query, 0.025 when it holds each word of 3 characters or more, or a word with `/`, `:` or
 /// `_`. Each stays below the 1.0 of an exact address or ID.
+#[cfg(test)]
 pub(in crate::store::search_query) fn title_boost(title: &str, query: &str) -> f64 {
-    let (title, query) = (title.trim().to_lowercase(), query.trim().to_lowercase());
-    if query.chars().count() < 3 {
-        return 0.0;
-    }
-    if title == query {
-        return 0.10;
-    }
-    if title.contains(&query) {
-        return 0.035;
-    }
-    let words: Vec<&str> = query
-        .split_whitespace()
-        .filter(|w| w.chars().count() >= 3)
-        .collect();
-    let all = !words.is_empty() && words.iter().all(|w| title.contains(w));
-    let token = words
-        .iter()
-        .any(|w| w.contains(['/', ':', '_']) && title.contains(w));
-    if all || token { 0.025 } else { 0.0 }
+    TitleMatcher::new(query).score_with_buf(title, &mut String::new())
 }
 
 /// Exact item ID, address, alias, and 8-character local ID branches for single-token queries.

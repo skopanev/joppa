@@ -11,6 +11,8 @@ use tokio_postgres::{Row, Transaction};
 mod all_versions;
 #[path = "search_titles.rs"]
 mod title_match;
+pub(super) use title_match::TitleMatcher;
+#[cfg(test)]
 pub(super) use title_match::title_boost;
 use title_match::{exact_sql, title_patterns};
 

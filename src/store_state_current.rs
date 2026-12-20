@@ -72,7 +72,7 @@ use sections::Sections;
 const SETS: [&str; 2] = ["document_overrides", "archived_objects"];
 
 /// Put one state row other than an object into the JSON value of a workspace.
-fn fold(value: &mut Value, section: &str, key: String, entry: Value) {
+pub(super) fn fold(value: &mut Value, section: &str, key: String, entry: Value) {
     if section == "meta" {
         for (key, value_entry) in entry.as_object().into_iter().flatten() {
             // A meta row before migration 070 holds a set as a list: the lists merge.
