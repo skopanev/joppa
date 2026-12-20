@@ -22,6 +22,7 @@ pub async fn compact_list(
             .is_some_and(|(kind, id)| !kind.is_empty() && !id.is_empty() && !id.contains(':'))),
         "invalid object cursor; start again without cursor"
     );
+    let started = std::time::Instant::now();
     let (mut conn, workspace) = authorized(pool, workspace, actor).await?;
     // One snapshot: the journal position belongs to the rows of this page.
     let conn = conn
@@ -39,6 +40,7 @@ pub async fn compact_list(
     let snapshot = format!("{}:{}", head.get::<_, i64>(0), head.get::<_, String>(2));
     // A status list with the archived tone or all_versions also keeps the current archived nodes.
     let archived = all_versions || filter.archived();
+    let mut mark = std::time::Instant::now();
     let bound = crate::node_filter::memo::scoped_at(
         &workspace,
         snapshot,
@@ -47,6 +49,7 @@ pub async fn compact_list(
         )),
     )
     .await?;
+    let bind_ms = mark.elapsed().as_millis();
     let query = format!(
         "SELECT o.address,o.title,{tone} AS tone,p.total,o.document->'data'->>'assignee' AS assignee,o.present
         FROM (SELECT x.address,x.total FROM (SELECT o.address,count(*) OVER() AS total FROM joppa.objects o
@@ -66,7 +69,9 @@ pub async fn compact_list(
         &limit,
         &archived,
     ]);
+    mark = std::time::Instant::now();
     let rows = conn.query(&query, &params).await?;
+    let query_ms = mark.elapsed().as_millis();
     let limit = (limit - 1) as usize;
     let total: i64 = rows.first().map_or(0, |r| r.get(3));
     let mut items: Vec<Value> = rows
@@ -89,10 +94,12 @@ pub async fn compact_list(
         })
         .collect();
     // A dimension value of the data filter gives each item its tone for that combination.
+    mark = std::time::Instant::now();
     if let Some(key) = &bound.combination {
         let set: fn(&mut Value, &str) = |item, tone| item["status"] = json!(tone);
         super::dimensions::read_tones(&*conn, &workspace, key, &mut items, set).await?;
     }
+    let tones_ms = mark.elapsed().as_millis();
     let mut reply = json!({"workspace": head.get::<_, String>(1), "position": head.get::<_, i64>(0), "total": total});
     if rows.len() > limit {
         reply["next_cursor"] = items.last().map_or(Value::Null, |i| i["address"].clone());
@@ -100,5 +107,20 @@ pub async fn compact_list(
     reply["items"] = Value::Array(std::mem::take(&mut items));
     // The read-only transaction ends here, so no ROLLBACK runs later on drop.
     conn.commit().await?;
+    log_span(
+        &workspace,
+        bind_ms,
+        query_ms,
+        tones_ms,
+        started.elapsed().as_millis(),
+    );
     Ok(reply)
+}
+
+fn log_span(workspace: &str, bind_ms: u128, query_ms: u128, tones_ms: u128, total_ms: u128) {
+    if total_ms >= 500 {
+        eprintln!(
+            "joppa: span objects mode=compact workspace={workspace} bind_ms={bind_ms} query_ms={query_ms} tones_ms={tones_ms} total_ms={total_ms}"
+        );
+    }
 }

@@ -13,6 +13,7 @@ pub async fn count_objects(
     aggregate: &Aggregate,
     all_versions: bool,
 ) -> Result<Value> {
+    let started = std::time::Instant::now();
     let (mut conn, workspace) = authorized(pool, workspace, actor).await?;
     let conn = conn
         .build_transaction()
@@ -22,6 +23,7 @@ pub async fn count_objects(
         .await?;
     let archived = all_versions || filter.archived();
     let roots = matches!(aggregate, Aggregate::Count);
+    let mut mark = std::time::Instant::now();
     let bound = match crate::store::state_cache::snapshot_key(&*conn, &workspace).await? {
         Some(snapshot) => {
             crate::node_filter::memo::scoped_at(
@@ -40,6 +42,7 @@ pub async fn count_objects(
             .await?
         }
     };
+    let bind_ms = mark.elapsed().as_millis();
     // $1 is the workspace, $2 the archived flag, $3 to $10 the clause, $11 on the data fields.
     let keys: &[Key] = match aggregate {
         Aggregate::Count => &[],
@@ -71,18 +74,27 @@ pub async fn count_objects(
             }
             Key::Ancestor { kind, .. } => {
                 fields.push(kind);
-                ancestors.push(ancestor(i, 10 + fields.len(), &clause));
-                joins.push_str(&format!(" LEFT JOIN an{i} ON an{i}.address=o.address"));
+                ancestors.push(ancestor(i, 10 + fields.len()));
+                joins.push_str(&format!(" LEFT JOIN an{i} ON an{i}.start=o.parent"));
                 format!("to_jsonb(an{i}.ancestor)")
             }
         });
     }
-    let rows = format!(
-        "FROM joppa.objects o{joins} WHERE o.workspace=$1 AND (o.present OR $2) AND {clause}"
-    );
-    let with = match ancestors.is_empty() {
-        true => String::new(),
-        false => format!("WITH RECURSIVE {} ", ancestors.join(",")),
+    let (with, rows) = if ancestors.is_empty() {
+        (
+            String::new(),
+            format!(
+                "FROM joppa.objects o{joins} WHERE o.workspace=$1 AND (o.present OR $2) AND {clause}"
+            ),
+        )
+    } else {
+        let base = format!(
+            "base AS MATERIALIZED (SELECT o.workspace,o.address,o.kind,o.owner,o.parent,o.signal,o.rollup,o.dim_tones,o.document,o.computed FROM joppa.objects o WHERE o.workspace=$1 AND (o.present OR $2) AND {clause})"
+        );
+        (
+            format!("WITH RECURSIVE {base},{} ", ancestors.join(",")),
+            format!("FROM base o{joins}"),
+        )
     };
     let query = if values.is_empty() {
         format!("SELECT count(*) {rows}")
@@ -107,9 +119,18 @@ pub async fn count_objects(
             .iter()
             .map(|f| f as &(dyn tokio_postgres::types::ToSql + Sync)),
     );
+    mark = std::time::Instant::now();
     let found = conn.query(&query, &params).await?;
+    let query_ms = mark.elapsed().as_millis();
     // The read-only transaction ends here, so no ROLLBACK runs later on drop.
     conn.commit().await?;
+    log_span(
+        if keys.is_empty() { "count" } else { "group_by" },
+        &workspace,
+        bind_ms,
+        query_ms,
+        started.elapsed().as_millis(),
+    );
     if keys.is_empty() {
         let total: i64 = found.first().map_or(0, |r| r.get(0));
         return Ok(json!({"total": total}));
@@ -133,14 +154,14 @@ pub async fn count_objects(
     Ok(json!({"total": total, "groups": groups}))
 }
 
-/// The nearest ancestor of the type `$n` of each kept node, as the view an{i}. The walk starts
-/// at the direct parent, resolves each older alias, stops at the first node of the type, and
-/// takes at most 100 steps, so a cycle ends. It walks only the kept nodes up, in one statement.
-fn ancestor(i: usize, n: usize, clause: &str) -> String {
+/// The nearest ancestor of the type `$n` for each distinct parent of `base`, as the view an{i}.
+/// The walk starts at the direct parent, resolves aliases, stops at the first node of the type,
+/// and takes at most 100 steps so a cycle ends.
+fn ancestor(i: usize, n: usize) -> String {
     format!(
-        "up{i}(address,cur,depth) AS (SELECT o.address,COALESCE(a.target,o.parent),1 FROM joppa.objects o LEFT JOIN joppa.object_aliases a ON a.workspace=o.workspace AND a.address=o.parent WHERE o.workspace=$1 AND (o.present OR $2) AND {clause} AND o.parent IS NOT NULL
-        UNION ALL SELECT u.address,COALESCE(a.target,p.parent),u.depth+1 FROM up{i} u JOIN joppa.objects p ON p.workspace=$1 AND p.address=u.cur AND (p.present OR $2) LEFT JOIN joppa.object_aliases a ON a.workspace=p.workspace AND a.address=p.parent WHERE p.kind<>${n}::text AND p.parent IS NOT NULL AND u.depth<100),
-        an{i} AS (SELECT u.address,u.cur AS ancestor FROM up{i} u JOIN joppa.objects p ON p.workspace=$1 AND p.address=u.cur AND (p.present OR $2) AND p.kind=${n}::text)"
+        "up{i}(start,cur,kind,parent,depth) AS (SELECT s.parent,p.address,p.kind,p.parent,1 FROM (SELECT DISTINCT parent FROM base WHERE parent IS NOT NULL) s LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=s.parent JOIN joppa.objects p ON p.workspace=$1 AND p.address=COALESCE(a.target,s.parent) AND (p.present OR $2)
+        UNION ALL SELECT u.start,p.address,p.kind,p.parent,u.depth+1 FROM up{i} u LEFT JOIN joppa.object_aliases a ON a.workspace=$1 AND a.address=u.parent JOIN joppa.objects p ON p.workspace=$1 AND p.address=COALESCE(a.target,u.parent) AND (p.present OR $2) WHERE u.kind<>${n}::text AND u.parent IS NOT NULL AND u.depth<100),
+        an{i} AS (SELECT start,cur AS ancestor FROM up{i} WHERE kind=${n}::text)"
     )
 }
 
@@ -152,5 +173,13 @@ fn tone(bound: &crate::node_filter::Bound) -> String {
         // $10 is the data parameter of the clause: the envelope with the combination key.
         Some(_) => format!("COALESCE(o.dim_tones->>($10::text::jsonb->>'key'),{tone})"),
         None => tone.to_owned(),
+    }
+}
+
+fn log_span(mode: &str, workspace: &str, bind_ms: u128, query_ms: u128, total_ms: u128) {
+    if total_ms >= 500 {
+        eprintln!(
+            "joppa: span objects mode={mode} workspace={workspace} bind_ms={bind_ms} query_ms={query_ms} total_ms={total_ms}"
+        );
     }
 }

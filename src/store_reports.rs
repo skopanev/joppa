@@ -106,9 +106,19 @@ pub(super) async fn results_of(
     if tests.is_empty() {
         return Ok((Default::default(), vec![]));
     }
-    let reports = super::reports_cache::reports(client, workspace).await?;
+    let (reports, report_dims) = super::reports_cache::reports(client, workspace).await?;
     let tests: Vec<String> = tests.into_iter().collect();
-    let results = rows::rows(client, workspace, &reports, criteria, &tests, keys, reset).await?;
+    let results = rows::rows(
+        client,
+        workspace,
+        &reports,
+        &report_dims,
+        criteria,
+        &tests,
+        keys,
+        reset,
+    )
+    .await?;
     Ok((reports, results))
 }
 

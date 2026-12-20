@@ -10,7 +10,7 @@ use tokio_postgres::{Row, Transaction};
 #[path = "search_titles.rs"]
 mod title_match;
 pub(super) use title_match::title_boost;
-use title_match::title_patterns;
+use title_match::{exact_sql, title_patterns};
 
 /// A revision row that the current document already covers is not a candidate. The join reads
 /// the primary keys of both tables, so the nearest query checks only the rows that it orders.
@@ -91,7 +91,7 @@ pub(super) async fn words(
         format!(
             "UNION ALL
       SELECT d.workspace,d.kind,d.local_id,-1,false,false,0::real,d.title FROM joppa.search_documents d
-      WHERE d.workspace=ANY($1) AND {d} AND ({})",
+      WHERE (d.workspace||'')=ANY($1) AND {d} AND ({})",
             title_clause("d")
         )
     };
@@ -101,7 +101,7 @@ pub(super) async fn words(
         format!(
             "UNION ALL
       SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,0::real,r.title FROM joppa.search_revisions r
-      WHERE r.workspace=ANY($1) AND {r} AND ({}) AND NOT {COVERED}",
+      WHERE (r.workspace||'')=ANY($1) AND {r} AND ({}) AND NOT {COVERED}",
             title_clause("r")
         )
     };
@@ -109,27 +109,13 @@ pub(super) async fn words(
         format!(
             "UNION ALL
       SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,ts_rank_cd(r.terms,{terms}),r.title FROM joppa.search_revisions r
-      WHERE r.workspace=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}
+      WHERE (r.workspace||'')=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}
       {rev_titles}"
         )
     } else {
         String::new()
     };
-    let exact_branches = if !query.trim().contains(char::is_whitespace) {
-        format!(
-            "UNION ALL
-      SELECT d.workspace,d.kind,d.local_id,-1,true,true,0::real,d.title FROM joppa.item_ids i LEFT JOIN joppa.object_aliases a ON a.workspace=i.workspace AND a.address=i.kind||':'||i.local_id JOIN joppa.search_documents d
-      ON d.workspace=i.workspace AND d.kind=COALESCE(split_part(a.target,':',1),i.kind) AND d.local_id=COALESCE(split_part(a.target,':',2),i.local_id)
-      WHERE i.id=joppa.short_item_id($2) AND d.workspace=ANY($1) AND {d}
-      UNION ALL
-      SELECT d.workspace,d.kind,d.local_id,-1,true,false,0::real,d.title FROM joppa.search_documents d
-      WHERE d.workspace=ANY($1) AND {d}
-        AND (d.kind||':'||d.local_id=COALESCE((SELECT target FROM joppa.object_aliases WHERE workspace=d.workspace AND address=$2),$2)
-          OR ($2 ~ '^[a-z0-9]{{8}}$' AND (d.local_id=$2 OR d.kind||':'||d.local_id IN (SELECT target FROM joppa.object_aliases WHERE workspace=d.workspace AND split_part(address,':',2)=$2))))"
-        )
-    } else {
-        String::new()
-    };
+    let exact_branches = exact_sql(query, &d);
     let live_first = if all_versions {
         "EXISTS(SELECT 1 FROM joppa.search_documents c WHERE c.workspace=matches.workspace AND c.kind=matches.kind AND c.local_id=matches.local_id) DESC,"
     } else {

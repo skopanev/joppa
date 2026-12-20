@@ -188,3 +188,13 @@ async fn remote(conn: &Tx<'_>, workspace: &str, actor: &str, items: &mut [Value]
     }
     crate::store::remote_status::decorate_many(conn, workspace, actor, items, &stored).await
 }
+
+/// Log slow card reads with per-phase timings.
+pub(super) fn log_span(workspace: &str, n: usize, ms: (u128, u128, u128, u128)) {
+    if ms.3 >= 500 {
+        eprintln!(
+            "joppa: span objects mode=cards workspace={workspace} n={n} rows_ms={} facts_ms={} dep_ms={} total_ms={}",
+            ms.0, ms.1, ms.2, ms.3
+        );
+    }
+}

@@ -99,8 +99,8 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
     if let Some(aggregate) = joppa::node_counts::Aggregate::parse(a, sent)? {
         anyhow::ensure!(a["work_filter"].is_null(), joppa::removed_ops::WORK_FILTER);
         let filter = joppa::node_filter::NodeFilter::parse(a)?;
-        return store::count_objects(pool, workspace, actor, &filter, &aggregate, all_versions)
-            .await;
+        let fut = store::count_objects(pool, workspace, actor, &filter, &aggregate, all_versions);
+        return Box::pin(fut).await;
     }
     let fields = read_shapes::fields_argument(&a["fields"])?;
     let revision = number(a, "revision")?
@@ -123,12 +123,14 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         if let Some(fields) = &fields {
             joppa::mcp_shapes::link_fields(fields)?;
         }
-        let filter = |name: &str| match a.get(name) {
-            None | Some(Value::Null) => Ok(None),
-            Some(v) => v
-                .as_str()
-                .map(Some)
-                .with_context(|| format!("{name} must be a string")),
+        let filter = |name: &str| -> anyhow::Result<Option<&str>> {
+            match a.get(name) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => v
+                    .as_str()
+                    .map(Some)
+                    .with_context(|| format!("{name} must be a string")),
+            }
         };
         let reply = store::link_page_with(
             pool,
@@ -153,23 +155,15 @@ async fn objects(pool: &Pool, actor: &str, a: &Value) -> anyhow::Result<Value> {
         a["address"].is_null() && inbox_kind(pool, workspace, actor, filter.one_kind()).await?;
     let plain = a["address"].is_null()
         && fields.is_none()
-        && ["related_to", "note_status"]
-            .iter()
-            .all(|k| a[*k].is_null())
+        && a["related_to"].is_null()
+        && a["note_status"].is_null()
         && !inbox
         && order.is_none()
         && filter.tiers.is_none();
     if plain {
-        return store::compact_list(
-            pool,
-            workspace,
-            actor,
-            &filter,
-            limit,
-            a["cursor"].as_str(),
-            all_versions,
-        )
-        .await;
+        let cur = a["cursor"].as_str();
+        let fut = store::compact_list(pool, workspace, actor, &filter, limit, cur, all_versions);
+        return Box::pin(fut).await;
     }
     let history = flag(a, "history")?;
     let scope = |address| store::ObjectScope {

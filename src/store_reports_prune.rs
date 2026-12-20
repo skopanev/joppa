@@ -4,11 +4,12 @@
 //! that commit. So a row whose commit has no record as new as the best counted row of the same
 //! test, field dimensions and boundary can decide nothing. A skip or a todo outside a record
 //! never counts.
+use super::reports_dims::DimTag;
 use crate::ac_tests::{Boundary, Listed, Report};
 use std::collections::HashMap;
 
 /// The order of a record: its commit order, then its first receipt. Higher is newer.
-type Key = (i64, i64);
+pub(super) type Key = (i64, i64);
 
 pub(super) struct Prune<'a> {
     reports: HashMap<i64, &'a Report>,
@@ -18,6 +19,8 @@ pub(super) struct Prune<'a> {
     boundaries: HashMap<String, Vec<Boundary>>,
     /// The best counted record of each test name, field dimensions and boundary.
     best: HashMap<(String, Option<String>, usize), Key>,
+    /// The best counted record of each test name, parsed dimension tag, and boundary.
+    tag_best: HashMap<(String, DimTag, usize), Key>,
 }
 
 impl<'a> Prune<'a> {
@@ -60,7 +63,19 @@ impl<'a> Prune<'a> {
             commits,
             boundaries,
             best: HashMap::new(),
+            tag_best: HashMap::new(),
         }
+    }
+
+    /// The newest record key of `report`'s commit, or the report's own key without a commit.
+    pub(super) fn top_commit(&self, report: i64) -> Option<Key> {
+        let r = self.reports.get(&report)?;
+        let key = (r.order, r.received_us);
+        Some(if r.commit.is_empty() {
+            key
+        } else {
+            self.commits[r.commit.as_str()]
+        })
     }
 
     /// True when every boundary of `address` has a counted row at least as new as `newest`.
@@ -74,12 +89,38 @@ impl<'a> Prune<'a> {
         })
     }
 
+    /// True when every boundary of `address` has a counted row strictly newer than `max_top`
+    /// for `tag` (or for the untagged `all_none` tuple, which counts for every combination).
+    pub(super) fn decided_for_tag(
+        &self,
+        address: &str,
+        max_top: Key,
+        tag: &DimTag,
+        all_none: &DimTag,
+    ) -> bool {
+        self.boundaries.get(address).is_some_and(|all| {
+            (0..all.len()).all(|index| {
+                let exact = self
+                    .tag_best
+                    .get(&(address.to_owned(), tag.clone(), index))
+                    .is_some_and(|best| *best > max_top);
+                exact
+                    || (tag != all_none
+                        && self
+                            .tag_best
+                            .get(&(address.to_owned(), all_none.clone(), index))
+                            .is_some_and(|best| *best > max_top))
+            })
+        })
+    }
+
     /// True when the row of `report` for `address` can still decide a status.
     pub(super) fn keep(
         &mut self,
         report: i64,
         address: &str,
         dims: Option<&str>,
+        tag: Option<&DimTag>,
         status: &str,
     ) -> bool {
         let Some(r) = self.reports.get(&report) else {
@@ -107,6 +148,13 @@ impl<'a> Prune<'a> {
             };
             if !eligible {
                 continue;
+            }
+            if let Some(tag) = tag {
+                let top_tag = self
+                    .tag_best
+                    .entry((address.to_owned(), tag.clone(), index))
+                    .or_insert(key);
+                *top_tag = (*top_tag).max(key);
             }
             let slot = (address.to_owned(), dims.map(str::to_owned), index);
             let best = self.best.entry(slot).or_insert(key);

@@ -14,15 +14,20 @@ pub(super) async fn fill(
     statuses: &mut BTreeMap<String, Value>,
     rules: &crate::result_shape::ResultShape,
 ) -> Result<()> {
-    let (mut reports, mut names) = (vec![], vec![]);
+    let mut pairs = std::collections::BTreeSet::new();
     for test in tests(statuses) {
-        reports.extend(test["row"]["report"].as_i64());
+        let Some(report) = test["row"]["report"].as_i64() else {
+            continue;
+        };
         let each = test["row"]["names"].as_array().into_iter().flatten();
-        names.extend(each.filter_map(Value::as_str).map(str::to_owned));
+        for name in each.filter_map(Value::as_str) {
+            pairs.insert((report, name.to_owned()));
+        }
     }
     let mut found = Found::new();
-    if !reports.is_empty() {
-        let sql = "SELECT t.report_id,t.address,t.status,t.message,t.fields::text FROM joppa.test_results t JOIN joppa.test_reports r ON r.id=t.report_id WHERE r.workspace=$1 AND t.report_id=ANY($2) AND t.address=ANY($3) ORDER BY t.ctid";
+    if !pairs.is_empty() {
+        let (reports, names): (Vec<i64>, Vec<String>) = pairs.into_iter().unzip();
+        let sql = "SELECT t.report_id,t.address,t.status,t.message,t.fields::text FROM joppa.test_results t JOIN unnest($2::bigint[],$3::text[]) AS k(report_id,address) ON t.report_id=k.report_id AND t.address=k.address JOIN joppa.test_reports r ON r.id=t.report_id WHERE r.workspace=$1 ORDER BY t.ctid";
         for r in client.query(sql, &[&workspace, &reports, &names]).await? {
             let fields = r.get::<_, Option<String>>(4);
             let fields = fields.and_then(|f| serde_json::from_str(&f).ok());

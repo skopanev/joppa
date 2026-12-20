@@ -87,6 +87,7 @@ pub async fn read_cards(
     addresses: &[&str],
     needs: CardNeeds,
 ) -> Result<(Vec<(String, Value)>, Vec<String>, Vec<String>)> {
+    let started = std::time::Instant::now();
     let (mut conn, workspace) = authorized(pool, workspace, actor).await?;
     let conn = conn
         .build_transaction()
@@ -102,22 +103,21 @@ pub async fn read_cards(
         ),
         false => ROW_DOCUMENT.to_owned(),
     };
-    let tests = match needs.result {
-        true => "o.test_status::text",
-        false => "NULL::text",
+    let tests = if needs.result {
+        "o.test_status::text"
+    } else {
+        "NULL::text"
     };
     // The type of each row from the board projection: role, Inbox flag and reference rules.
-    let kind = match needs.result || needs.references || needs.inbox {
-        true => {
-            "(SELECT (b.first_view->'object_types'->o.kind)::text FROM joppa.board_cache b WHERE b.workspace=$1)"
-        }
-        false => "NULL::text",
+    let kind = if needs.result || needs.references || needs.inbox {
+        "(SELECT (b.first_view->'object_types'->o.kind)::text FROM joppa.board_cache b WHERE b.workspace=$1)"
+    } else {
+        "NULL::text"
     };
-    let snap = match needs.dependency {
-        true => {
-            "(SELECT b.position::text||':'||b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1)"
-        }
-        false => "NULL::text",
+    let snap = if needs.dependency {
+        "(SELECT b.position::text||':'||b.xmin::text||':'||COALESCE(v.version,0) FROM joppa.board_cache b LEFT JOIN joppa.state_versions v ON v.workspace=b.workspace WHERE b.workspace=$1)"
+    } else {
+        "NULL::text"
     };
     let sql = format!(
         "SELECT o.address,o.kind,o.local_id,o.revision,{document}::text,o.signal::text,o.process::text,o.rollup::text,{tests},{kind},
@@ -129,9 +129,11 @@ pub async fn read_cards(
         ORDER BY k.n"
     );
     let authored = needs.document || needs.references;
+    let t_rows = std::time::Instant::now();
     let rows = conn
         .query(&sql, &[&workspace, &addresses, &authored])
         .await?;
+    let rows_ms = t_rows.elapsed().as_millis();
     let mut items = Vec::with_capacity(rows.len());
     let mut tests = Vec::with_capacity(rows.len());
     let mut types = Vec::with_capacity(rows.len());
@@ -176,30 +178,30 @@ pub async fn read_cards(
         tests: &tests,
         types: &types,
     };
+    let t_facts = std::time::Instant::now();
     facts::add(&conn, &workspace, actor, &mut items, known, needs).await?;
+    let (facts_ms, t_dep) = (t_facts.elapsed().as_millis(), std::time::Instant::now());
     if needs.dependency && !items.is_empty() {
-        let snap = rows.first().and_then(|r| r.get::<_, Option<String>>(16));
-        let facts = match snap {
-            Some(snap) => {
-                crate::node_filter::memo::scoped_at(
-                    &workspace,
-                    snap,
-                    Box::pin(crate::dependency_sql::facts(&*conn, &workspace, true)),
-                )
-                .await?
-            }
-            None => crate::dependency_sql::facts(&*conn, &workspace, true).await?,
+        let dep = Box::pin(crate::dependency_sql::facts(&*conn, &workspace, true));
+        let facts = match rows.first().and_then(|r| r.get::<_, Option<String>>(16)) {
+            Some(snap) => crate::node_filter::memo::scoped_at(&workspace, snap, dep).await?,
+            None => dep.await?,
         };
         facts.decorate(&mut items);
     }
+    let dep_ms = t_dep.elapsed().as_millis();
     // A computed reference reads the computed values, so the data parts only after the facts.
     for (item, data) in items.iter_mut().zip(authors) {
         if !data.is_null() {
             item["document"]["data"] = data;
         }
     }
-    // The commit ends the snapshot inside the read, so no ROLLBACK follows it later.
     conn.commit().await?;
+    facts::log_span(
+        &workspace,
+        addresses.len(),
+        (rows_ms, facts_ms, dep_ms, started.elapsed().as_millis()),
+    );
     Ok((asked.into_iter().zip(items).collect(), archived, missing))
 }
 

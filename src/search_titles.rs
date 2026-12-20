@@ -54,3 +54,42 @@ pub(in crate::store::search_query) fn title_boost(title: &str, query: &str) -> f
         .any(|w| w.contains(['/', ':', '_']) && title.contains(w));
     if all || token { 0.025 } else { 0.0 }
 }
+
+/// Exact item ID, address, alias, and 8-character local ID branches for single-token queries.
+pub(super) fn exact_sql(query: &str, d: &str) -> String {
+    if query.trim().contains(char::is_whitespace) {
+        return String::new();
+    }
+    let mut sql = format!(
+        "UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,true,true,0::real,d.title FROM joppa.item_ids i LEFT JOIN joppa.object_aliases a ON a.workspace=i.workspace AND a.address=i.kind||':'||i.local_id JOIN joppa.search_documents d
+      ON d.workspace=i.workspace AND d.kind=COALESCE(split_part(a.target,':',1),i.kind) AND d.local_id=COALESCE(split_part(a.target,':',2),i.local_id)
+      WHERE i.id=joppa.short_item_id($2) AND d.workspace=ANY($1) AND {d}"
+    );
+    if !query.contains(char::is_whitespace) && query.contains(':') {
+        sql.push_str(&format!(
+            " UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,true,false,0::real,d.title FROM unnest($1::text[]) ws(workspace)
+      LEFT JOIN joppa.object_aliases a ON a.workspace=ws.workspace AND a.address=$2
+      JOIN joppa.search_documents d ON d.workspace=ws.workspace AND strpos(COALESCE(a.target,$2),':')>0
+        AND d.kind=split_part(COALESCE(a.target,$2),':',1) AND d.local_id=substr(COALESCE(a.target,$2),strpos(COALESCE(a.target,$2),':')+1)
+      WHERE {d}"
+        ));
+    } else if query.len() == 8
+        && query
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        sql.push_str(&format!(
+            " UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,true,false,0::real,d.title FROM joppa.search_documents d
+      WHERE d.workspace=ANY($1) AND d.local_id=$2 AND {d}
+      UNION ALL
+      SELECT d.workspace,d.kind,d.local_id,-1,true,false,0::real,d.title FROM joppa.object_aliases a
+      JOIN joppa.search_documents d ON d.workspace=a.workspace
+        AND d.kind=split_part(a.target,':',1) AND d.local_id=substr(a.target,strpos(a.target,':')+1)
+      WHERE a.workspace=ANY($1) AND split_part(a.address,':',2)=$2 AND {d}"
+        ));
+    }
+    sql
+}

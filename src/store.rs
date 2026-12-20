@@ -34,6 +34,8 @@ mod reports;
 mod reports_cache;
 #[path = "store_reports_details.rs"]
 mod reports_details;
+#[path = "store_reports_dims.rs"]
+mod reports_dims;
 #[path = "store_reports_prune.rs"]
 mod reports_prune;
 #[path = "store_stream.rs"]

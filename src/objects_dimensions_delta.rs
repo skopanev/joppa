@@ -56,11 +56,39 @@ pub(in crate::store) async fn update(
         .map(|a| (a.as_str(), dims::effective_of(state, &dimensions, a)))
         .collect();
     let types = crate::objects::schema(state).types;
-    // Walk::tone reads statuses only for addresses inside `nodes`. Children outside use stored tones.
+    let combos = dims::combinations(&dimensions);
+    // Own/tests nodes outside `covered` keep their stored dim_tones when already projected.
+    let keep_stored: BTreeSet<String> = match loaded {
+        Some((covered, _)) => rows
+            .kinds
+            .iter()
+            .filter(|(a, k)| {
+                nodes.contains(*a)
+                    && !covered.contains(*a)
+                    && matches!(rule_of(&types, k), "own" | "tests")
+                    && combos.iter().all(|c| {
+                        !dims::applies(effective.get(a.as_str()).and_then(Option::as_ref), c)
+                            || rows
+                                .stored
+                                .get(*a)
+                                .and_then(|t| t.get(dims::key(c)))
+                                .and_then(Value::as_str)
+                                .is_some()
+                    })
+            })
+            .map(|(a, _)| a.clone())
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    // Walk::tone reads statuses only for recomputed addresses in `nodes`.
     let tested: Vec<String> = rows
         .kinds
         .iter()
-        .filter(|(a, k)| nodes.contains(*a) && crate::manual_checks::reads_status(types.get(*k)))
+        .filter(|(a, k)| {
+            nodes.contains(*a)
+                && !keep_stored.contains(*a)
+                && crate::manual_checks::reads_status(types.get(*k))
+        })
         .map(|(a, _)| a.clone())
         .collect();
     let (mut criteria, rules) = super::super::reports::criteria_and_rules(state, &tested)?;
@@ -76,7 +104,7 @@ pub(in crate::store) async fn update(
     let ok = |(t, _): &(&BTreeSet<String>, _)| {
         criteria
             .iter()
-            .all(|(a, l, _)| l.is_none() || t.contains(a))
+            .all(|(a, l, _)| l.as_ref().is_none_or(|l| l.keys.is_empty()) || t.contains(a))
     };
     let (reports, results) = if !needs_rows {
         Default::default()
@@ -94,7 +122,7 @@ pub(in crate::store) async fn update(
     };
     let checks = crate::manual_checks::Checks::of(state, &tested);
     let mut tones: BTreeMap<&String, serde_json::Map<String, Value>> = BTreeMap::new();
-    for combination in &dims::combinations(&dimensions) {
+    for combination in &combos {
         let counted = results
             .iter()
             .filter(|(_, r)| dims::counts(r.fields.as_ref(), combination));
@@ -109,6 +137,7 @@ pub(in crate::store) async fn update(
                 rows: &rows,
                 types: &types,
                 nodes,
+                keep_stored: &keep_stored,
                 statuses: &statuses,
                 applies: &applies,
                 key: &key,
@@ -137,6 +166,7 @@ struct Walk<'a, F: Fn(&str) -> bool> {
     rows: &'a DimRows,
     types: &'a BTreeMap<String, crate::objects::TreeType>,
     nodes: &'a BTreeSet<String>,
+    keep_stored: &'a BTreeSet<String>,
     statuses: &'a BTreeMap<String, Value>,
     applies: &'a F,
     key: &'a str,
@@ -160,6 +190,12 @@ impl<F: Fn(&str) -> bool> Walk<'_, F> {
         }
         let rule = rule_of(self.types, kind);
         let own = match rule {
+            "own" | "tests" if self.keep_stored.contains(address) => self
+                .rows
+                .stored
+                .get(address)
+                .and_then(|t| t[self.key].as_str())
+                .map(stored_tone),
             "own" | "tests" => Some(
                 match self
                     .statuses
