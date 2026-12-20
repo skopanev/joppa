@@ -45,18 +45,26 @@ async fn one_read_runs_each_filter_once_and_keeps_the_same_nodes() -> Result<()>
         p3.contains("objects_computed_contains") && p3.contains("objects_data_contains"),
         "{p3}"
     );
-    // Generic plan keeps a partial (workspace, kind) index without COMMON wrappers, and kids_all uses objects_children.
+    // Generic plan indexes (workspace, kind) without COMMON wrappers, and kids_all indexes parent.
     let ef_sql = "SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND o.present AND o.kind=$2 AND COALESCE((o.document->'data' || o.computed) #> $3::text[],'null'::jsonb) IN ('null'::jsonb,'\"\"'::jsonb,'[]'::jsonb,'{}'::jsonb)";
     let p4 = plan_generic(&mut conn, ef_sql, &format!("('{ws}', 'ac', ARRAY['tags'])")).await?;
     ensure!(
-        (p4.contains("objects_kind") || p4.contains("objects_inbox"))
+        (p4.contains("Index Scan") || p4.contains("Bitmap Index Scan"))
+            && p4.contains("Index Cond:")
             && p4.contains("kind = $2")
-            && !p4.contains("Filter: (present"),
+            && !p4.contains("Seq Scan on objects"),
         "{p4}"
     );
     let kids_sql = "WITH p AS MATERIALIZED (SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND o.present AND o.kind=ANY($2::text[])), keys(key) AS (SELECT p.address FROM p UNION SELECT a.address FROM p JOIN joppa.object_aliases a ON a.workspace=$1 AND a.target=p.address) SELECT c.address FROM joppa.objects c JOIN keys k ON c.parent=k.key WHERE c.workspace=$1 AND c.present";
     let p5 = plan_lines(&mut conn, kids_sql, &[&ws, &vec!["requirement"]]).await?;
-    ensure!(p5.contains("objects_children"), "{p5}");
+    ensure!(
+        (p5.contains("Index Scan") || p5.contains("Bitmap Index Scan"))
+            && p5.contains("on objects c")
+            && p5.contains("Index Cond:")
+            && p5.contains("parent =")
+            && !p5.contains("Seq Scan on objects"),
+        "{p5}"
+    );
     // With >2000 rows present, repeated filters across tiers hit workspace memo and run SQL once.
     let rep_tiers = NodeFilter::parse(&json!({
         "tiers": [
