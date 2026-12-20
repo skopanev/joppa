@@ -105,11 +105,23 @@ pub(super) async fn words(
             title_clause("r")
         )
     };
+    let rev_cte = if all_versions {
+        format!(
+            "rev_fts AS MATERIALIZED (
+      SELECT r.workspace,r.kind,r.local_id,r.revision,r.title FROM joppa.search_revisions r
+      WHERE (r.workspace||'')=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}),"
+        )
+    } else {
+        String::new()
+    };
     let revisions = if all_versions {
         format!(
             "UNION ALL
-      SELECT r.workspace,r.kind,r.local_id,r.revision,false,false,ts_rank_cd(r.terms,{terms}),r.title FROM joppa.search_revisions r
-      WHERE (r.workspace||'')=ANY($1) AND {r} AND r.terms @@ {terms} AND NOT {COVERED}
+      SELECT x.workspace,x.kind,x.local_id,x.revision,false,false,
+        CASE WHEN (SELECT count(*) FROM rev_fts)<=250
+          THEN ts_rank_cd((SELECT r.terms FROM joppa.search_revisions r WHERE r.workspace=x.workspace AND r.address=x.kind||':'||x.local_id AND r.revision=x.revision),{terms})
+          ELSE (0.001::real+ts_rank_cd(to_tsvector('simple',x.title),websearch_to_tsquery('simple',$2)))
+        END,x.title FROM rev_fts x
       {rev_titles}"
         )
     } else {
@@ -117,12 +129,12 @@ pub(super) async fn words(
     };
     let exact_branches = exact_sql(query, &d);
     let live_first = if all_versions {
-        "EXISTS(SELECT 1 FROM joppa.search_documents c WHERE c.workspace=matches.workspace AND c.kind=matches.kind AND c.local_id=matches.local_id) DESC,"
+        "(matches.rev<0 OR EXISTS(SELECT 1 FROM joppa.search_documents c WHERE c.workspace=matches.workspace AND c.kind=matches.kind AND c.local_id=matches.local_id)) DESC,"
     } else {
         ""
     };
     let sql = format!(
-        "WITH matches AS (
+        "WITH {rev_cte}matches AS (
       SELECT d.workspace,d.kind,d.local_id,-1 AS rev,false AS exact,false AS item,ts_rank_cd(d.terms,{terms}) AS rank,d.title AS title FROM joppa.search_documents d
       WHERE (d.workspace||'')=ANY($1) AND {d} AND d.terms @@ {terms}
       {doc_titles}

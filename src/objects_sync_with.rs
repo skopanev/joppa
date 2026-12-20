@@ -210,40 +210,40 @@ pub(crate) fn sync_with(
     let roles = schema(w).types;
     let own_alias = commands::rule_applies(w, commands::OWN_ALIAS, position);
     let alias = w.alias.clone();
-    // The loop reads the legacy types for each object, so it builds them once.
     let legacy = legacy_defaults();
-    // A scope can retire only the old row keys of its requirements.
-    let keys = scope.map(|s| &s.old_keys);
-    for (key, obj) in &mut w.objects {
-        if keys.is_some_and(|k| !k.contains(key)) {
-            continue;
-        }
-        if (legacy.contains_key(&obj.kind)
-            || roles
-                .get(&obj.kind)
-                .is_some_and(|t| t.role == "ac" || t.role == "requirement"))
-            && !(skip_requirements
-                && roles
-                    .get(&obj.kind)
-                    .is_some_and(|t| t.role == "requirement"))
+    let (task_process, overrides, generic_nodes) =
+        (&w.task_process, &w.document_overrides, w.generic_nodes);
+    let retire = |key: &str, obj: &mut std::sync::Arc<Object>| {
+        let role = roles.get(&obj.kind).map(|t| t.role.as_str());
+        if (legacy.contains_key(&obj.kind) || matches!(role, Some("ac" | "requirement")))
+            && !(skip_requirements && role == Some("requirement"))
             && obj.kind != "note"
-            && !w.task_process.contains_key(key)
-            && !(w.generic_nodes && roles.get(&obj.kind).is_some_and(|t| t.role == "task"))
-            && !w.document_overrides.contains(key)
+            && !task_process.contains_key(key)
+            && !(generic_nodes && role == Some("task"))
+            && !overrides.contains(key)
             && !rows.contains_key(key)
             && obj.current().present
         {
             let mut r = obj.current().clone();
             r.revision += 1;
             r.present = false;
-            r.actor = actor.into();
-            r.at = at.into();
-            r.position = position;
-            r.reason = reason.clone();
+            (r.actor, r.at, r.position, r.reason) =
+                (actor.into(), at.into(), position, reason.clone());
             if own_alias {
                 r.alias = alias.clone();
             }
             std::sync::Arc::make_mut(obj).revisions.push(r);
+        }
+    };
+    if let Some(scope) = scope {
+        for key in &scope.old_keys {
+            if let Some(obj) = w.objects.get_mut(key) {
+                retire(key, obj);
+            }
+        }
+    } else {
+        for (key, obj) in &mut w.objects {
+            retire(key, obj);
         }
     }
 }

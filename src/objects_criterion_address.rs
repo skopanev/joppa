@@ -170,57 +170,59 @@ pub(crate) fn requirement_rows(
 /// The parent of `key` in the document ledger (`document_rows`), or None when the ledger has
 /// no row for it. A save reads only this parent, so it builds no other row.
 pub(crate) fn document_parent(w: &Workspace, key: &str) -> Option<Option<String>> {
-    let mut found = None;
-    let mut check = |kind: &str, id: &str, parent: Option<String>| {
-        if address(kind, id) == key {
-            found = Some(parent);
-        }
+    let (kind, id) = key.split_once(':')?;
+    let mut found = match kind {
+        "domain" if w.domains.contains_key(id) => Some(None),
+        "capability" => w
+            .capabilities
+            .get(id)
+            .map(|c| c.domain.as_deref().map(|d| address("domain", d))),
+        "consumer" if w.consumers.contains_key(id) => Some(None),
+        "project" if w.projects.contains_key(id) => Some(None),
+        _ => None,
     };
-    for id in w.domains.keys() {
-        check("domain", id, None);
+    let req = w.requirements.get(key).or_else(|| {
+        (kind == "requirement")
+            .then(|| w.requirements.get(id))
+            .flatten()
+    });
+    if let Some(q) = req.filter(|q| !q.revisions.is_empty()) {
+        found = Some(q.capability.as_deref().map(|c| address("capability", c)));
     }
-    for (id, c) in &w.capabilities {
-        check(
-            "capability",
-            id,
-            c.domain.as_deref().map(|d| address("domain", d)),
-        );
-    }
-    for id in w.consumers.keys() {
-        check("consumer", id, None);
-    }
-    for id in w.projects.keys() {
-        check("project", id, None);
-    }
-    for (id, q) in &w.requirements {
-        let Some(r) = q.revisions.last() else {
-            continue;
-        };
-        let req = requirement_address(id);
-        let (kind, rid) = req.split_once(':').unwrap();
-        check(
-            kind,
-            rid,
-            q.capability.as_deref().map(|c| address("capability", c)),
-        );
-        for ac in &r.acs {
-            let ac_address = criterion_address(&ac.id);
-            let (kind, aid) = ac_address.split_once(':').unwrap();
-            check(kind, aid, Some(req.clone()));
-        }
-        for (tid, t) in &r.tasks {
-            let parent = match t.acs.as_slice() {
-                [ac] => criterion_address(ac),
-                _ => req.clone(),
+    let check_ac = kind == "ac" || schema(w).types.get(kind).is_some_and(|t| t.role == "ac");
+    if check_ac || kind == "task" {
+        for (rid, q) in &w.requirements {
+            let Some(r) = q.revisions.last() else {
+                continue;
             };
-            check("task", &format!("{id}/{tid}"), Some(parent));
+            if check_ac
+                && r.acs
+                    .iter()
+                    .any(|a| a.id == key || (kind == "ac" && a.id == id))
+            {
+                found = Some(Some(requirement_address(rid)));
+            }
+            if kind == "task"
+                && let Some(tid) = id.strip_prefix(rid).and_then(|s| s.strip_prefix('/'))
+                && let Some(t) = r.tasks.get(tid)
+            {
+                found = Some(Some(match t.acs.as_slice() {
+                    [ac] => criterion_address(ac),
+                    _ => requirement_address(rid),
+                }));
+            }
         }
     }
-    for (id, i) in &w.intake {
-        check("intake", id, None);
-        for pid in i.points.keys() {
-            check("point", &format!("{id}/{pid}"), Some(address("intake", id)));
-        }
+    if kind == "intake" && w.intake.contains_key(id) {
+        found = Some(None);
+    }
+    if kind == "point"
+        && let Some((src, pid)) = id.split_once('/')
+        && w.intake
+            .get(src)
+            .is_some_and(|i| i.points.contains_key(pid))
+    {
+        found = Some(Some(address("intake", src)));
     }
     debug_assert_eq!(found, document_rows(w).get(key).map(|(_, p, _)| p.clone()));
     found

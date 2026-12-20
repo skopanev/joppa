@@ -9,6 +9,9 @@ use crate::computed_fields::{Graph, Memo, rules};
 use crate::objects::resolve_address;
 use std::collections::BTreeSet;
 
+#[path = "objects_computed_scope.rs"]
+mod scope;
+
 /// Store the computed values of each node of the workspace.
 pub(in crate::store) async fn rebuild(
     client: &impl GenericClient,
@@ -70,12 +73,14 @@ pub(in crate::store) async fn update(
     if dirty.iter().all(same) && (!status || nodes.is_empty()) {
         return Ok(());
     }
-    let mut graph = Graph::new(state, Default::default());
     let mut seed = dirty.clone();
     if status {
         seed.extend(nodes.iter().cloned());
     }
-    let dirty = &seed;
+    let has_links = rules
+        .values()
+        .flat_map(|k| k.values())
+        .any(|r| r.source() == "links");
     let downward = rules
         .values()
         .flat_map(|k| k.values())
@@ -83,7 +88,15 @@ pub(in crate::store) async fn update(
     let cascade_above = rules.values().any(|k| {
         k.values().any(|r| r.source() == "parent") && k.values().any(|r| r.source() != "parent")
     });
-    let reached = reach(&graph, state, previous, dirty, (downward, cascade_above));
+    let (reached, mut graph) = scope::load(
+        client,
+        workspace,
+        state,
+        previous,
+        &seed,
+        (has_links, downward, cascade_above),
+    )
+    .await?;
     if status {
         // Only the reached nodes, their links and their children read a tone.
         let mut read: BTreeSet<&str> = reached.iter().map(String::as_str).collect();
@@ -136,56 +149,8 @@ async fn stored(
     Ok(memo)
 }
 
-/// The changed nodes, their links before and after the write (also the present nodes that
-/// link to a changed node that is now absent), each node above these, and
-/// with `downward` each present node below them.
-fn reach(
-    graph: &Graph,
-    state: &Workspace,
-    previous: &Workspace,
-    dirty: &BTreeSet<String>,
-    (downward, cascade_above): (bool, bool),
-) -> BTreeSet<String> {
-    let mut set = dirty.clone();
-    for address in dirty {
-        for map in [&graph.linked, &graph.linked_absent] {
-            for a in map.get(address.as_str()).into_iter().flatten() {
-                set.insert((*a).to_owned());
-            }
-        }
-        if let Some(o) = previous.objects.get(address) {
-            let targets = o.current().counted();
-            set.extend(targets.map(|e| resolve_address(previous, &e.to).to_owned()));
-        }
-    }
-    let walk_down = |set: &mut BTreeSet<String>| {
-        let mut queue: Vec<String> = set.iter().cloned().collect();
-        while let Some(address) = queue.pop() {
-            for child in graph.children(&address) {
-                if set.insert(child.to_string()) {
-                    queue.push(child.to_string());
-                }
-            }
-        }
-    };
-    if downward && !cascade_above {
-        walk_down(&mut set);
-    }
-    let mut above = BTreeSet::new();
-    for address in &set {
-        for w in [state, previous] {
-            above.extend(ancestors(w, address));
-        }
-    }
-    set.extend(above);
-    if downward && cascade_above {
-        walk_down(&mut set);
-    }
-    set
-}
-
 /// The ancestors of a node in `w`, the parent first.
-fn ancestors(w: &Workspace, address: &str) -> Vec<String> {
+pub(super) fn ancestors(w: &Workspace, address: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut next = w
         .objects

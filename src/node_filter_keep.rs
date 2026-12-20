@@ -7,6 +7,9 @@ use anyhow::Result;
 use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
 
+#[path = "node_filter_keep_sql.rs"]
+mod sql;
+
 /// Candidate set limit for narrowing `data_any`, `data_all`, and `data_none` by primary key.
 const SETS_SCOPE_LIMIT: usize = 250;
 
@@ -85,24 +88,32 @@ pub(super) async fn narrow(
         });
     }
     let present = if archived { "TRUE" } else { "o.present" };
-    if filter.keeps() {
-        let scope: Option<Vec<&String>> = kept.only().or(within).map(|set| set.iter().collect());
-        let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![
-            &workspace,
+    if let Some(not_data) = filter.not_data.as_deref() {
+        kept = Box::pin(sql::not_data_skip(
+            client,
+            workspace,
+            archived,
             &filter.kinds,
-            &filter.not_data,
-            &filter.has_tests,
-            &filter.comment_prefix,
-            &filter.owners,
-            &filter.assignees,
-        ];
-        let mut sql = keeps(present);
-        if let Some(ref ids) = scope {
-            params.push(ids);
-            sql.push_str(" AND o.address=ANY($8::text[])");
+            not_data,
+            kept,
+            within,
+        ))
+        .await?;
+        if kept.only().is_some_and(BTreeSet::is_empty) {
+            return Ok(kept);
         }
-        let rows = client.query(&sql, &params).await?;
-        kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
+    }
+    if filter.has_tests.is_some()
+        || filter.comment_prefix.is_some()
+        || filter.owners.is_some()
+        || filter.assignees.is_some()
+    {
+        let scope = kept.only().or(within);
+        let set = Box::pin(sql::keeps_cached(
+            client, workspace, filter, archived, scope,
+        ))
+        .await?;
+        kept = kept.keep(set);
         if kept.only().is_some_and(BTreeSet::is_empty) {
             return Ok(kept);
         }
@@ -135,13 +146,17 @@ pub(super) async fn narrow(
     if kept.only().is_some_and(BTreeSet::is_empty) {
         return Ok(kept);
     }
-    kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept, within)
-        .await?;
+    kept = Box::pin(crate::node_filter::fields::narrow(
+        client, workspace, filter, archived, kept, within,
+    ))
+    .await?;
     if kept.only().is_some_and(BTreeSet::is_empty) {
         return Ok(kept);
     }
-    kept = crate::node_filter::children::narrow(client, workspace, filter, archived, kept, within)
-        .await?;
+    kept = Box::pin(crate::node_filter::children::narrow(
+        client, workspace, filter, archived, kept, within,
+    ))
+    .await?;
     if kept.only().is_some_and(BTreeSet::is_empty) {
         return Ok(kept);
     }
@@ -227,18 +242,6 @@ async fn addresses(
     let full = sets::addresses(client, workspace, archived, kinds, None, groups, join);
     let narrow = sets::addresses(client, workspace, archived, kinds, within, groups, join);
     crate::node_filter::memo::cached_within(key, within, SETS_SCOPE_LIMIT, full, narrow).await
-}
-
-/// The addresses of the types $2 that not_data ($3), has_tests ($4), comment_prefix ($5),
-/// owners ($6) and assignees ($7) keep. `present` is `o.present`, or `TRUE` with archived nodes.
-fn keeps(present: &str) -> String {
-    format!("SELECT o.address FROM joppa.objects o WHERE o.workspace=$1 AND {present}
-        AND ($2::text[] IS NULL OR o.kind=ANY($2::text[]))
-        AND ($3::text IS NULL OR NOT ({} @> $3::text::jsonb))
-        AND ($4::boolean IS NULL OR $4=EXISTS(SELECT 1 FROM joppa.objects t WHERE t.workspace=o.workspace AND t.parent=o.address AND t.present AND t.kind IN (SELECT k.key FROM joppa.board_cache b CROSS JOIN LATERAL jsonb_each(b.first_view->'object_types') k WHERE b.workspace=o.workspace AND k.value->>'role'='test')))
-        AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM joppa.state_entries n CROSS JOIN LATERAL jsonb_each(n.value->'comments') c WHERE n.workspace=o.workspace AND n.section='notes' AND n.key=o.address AND left(c.key,length($5))=$5 AND NOT COALESCE((c.value->>'withdrawn')::boolean,false)))
-        AND ($6::text[] IS NULL OR o.owner=ANY($6::text[]))
-        AND ($7::text[] IS NULL OR COALESCE(NULLIF(o.document->'data'->>'assignee',''),'')=ANY($7::text[]))", crate::computed_fields::DATA_SQL)
 }
 
 #[cfg(test)]

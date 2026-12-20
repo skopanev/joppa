@@ -35,18 +35,31 @@ pub(super) fn finish(
 ) -> Result<()> {
     match plan {
         Plan::NonLedger(key) => {
-            crate::objects::reset_changed_at(w, command, position, recorded_at, Some(&key))
+            let only = BTreeSet::from([key]);
+            crate::objects::reset_changed_at(w, command, position, recorded_at, Some(&only))
         }
         Plan::Scoped(snapshot) => {
+            let own = snapshot.own().map(str::to_owned);
             match snapshot.scope(w) {
-                Some(scope) if scope.requirements.is_empty() && scope.old_keys.is_empty() => {}
                 Some(scope) => {
-                    let at = (position, recorded_at);
-                    crate::objects::sync_scoped(w, (actor, command), at, &scope);
+                    if !scope.requirements.is_empty() || !scope.old_keys.is_empty() {
+                        let at = (position, recorded_at);
+                        crate::objects::sync_scoped(w, (actor, command), at, &scope);
+                    }
+                    let touched = scope.touched_keys(w, own.as_deref());
+                    crate::objects::reset_changed_at(
+                        w,
+                        command,
+                        position,
+                        recorded_at,
+                        Some(&touched),
+                    )
                 }
-                None => crate::objects::sync(w, actor, command, position, recorded_at),
+                None => {
+                    crate::objects::sync(w, actor, command, position, recorded_at);
+                    crate::objects::reset_changed(w, command, position, recorded_at)
+                }
             }
-            crate::objects::reset_changed(w, command, position, recorded_at)
         }
         Plan::Full => {
             crate::objects::sync(w, actor, command, position, recorded_at);

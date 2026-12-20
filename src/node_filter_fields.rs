@@ -15,10 +15,11 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
-use tokio_postgres::types::ToSql;
 
 #[path = "node_filter_range.rs"]
 mod range;
+#[path = "node_filter_fields_sql.rs"]
+mod sql;
 pub use range::{Range, ranges};
 
 /// The bounds of `changed` and `range` with their SQL operators.
@@ -112,27 +113,26 @@ pub(super) async fn narrow(
 ) -> Result<Kept> {
     let kinds = &filter.kinds;
     if let Some(changed) = &filter.changed {
-        let mut params: Vec<&(dyn ToSql + Sync)> =
-            vec![&workspace, &archived, kinds, &changed.field];
-        let mut sql = format!(
-            "SELECT f.address FROM joppa.field_changes f JOIN joppa.objects o ON o.workspace=f.workspace AND o.address=f.address WHERE {COMMON} AND f.workspace=$1 AND f.field=$4"
-        );
-        for (operator, time) in &changed.bounds {
-            params.push(time);
-            sql.push_str(&format!(
-                " AND f.at{operator}${}::text::timestamptz",
-                params.len()
-            ));
-        }
-        let rows = client.query(&sql, &params).await?;
-        let set: BTreeSet<String> = rows
-            .iter()
-            .map(|row| row.get::<_, String>(0))
-            .filter(|a| outer_within.is_none_or(|scope| scope.contains(a)))
-            .collect();
+        let set = Box::pin(sql::changed(
+            client,
+            workspace,
+            archived,
+            kinds,
+            changed,
+            outer_within,
+        ))
+        .await?;
         kept = kept.keep(set);
     }
-    kept = range::narrow(client, workspace, filter, archived, kept, outer_within).await?;
+    kept = Box::pin(range::narrow(
+        client,
+        workspace,
+        filter,
+        archived,
+        kept,
+        outer_within,
+    ))
+    .await?;
     let (empty, filled) = (
         filter.empty.iter().flatten(),
         filter.filled.iter().flatten(),
@@ -144,40 +144,16 @@ pub(super) async fn narrow(
         return Ok(kept);
     }
     check_relations(client, workspace, &tests).await?;
-    let within: Option<Vec<&String>> = kept.only().or(outer_within).map(|set| set.iter().collect());
-    if within.as_ref().is_some_and(Vec::is_empty) {
-        return Ok(kept.keep(BTreeSet::new()));
-    }
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived, kinds];
-    let mut sql = format!("SELECT o.address FROM joppa.objects o WHERE {COMMON}");
-    if let Some(ref ids) = within {
-        params.push(ids);
-        sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
-    }
-    for (path, empty) in &tests {
-        if path.len() == 2 && path[0] == "relations" {
-            params.push(&path[1]);
-            let not = if *empty { "NOT " } else { "" };
-            sql.push_str(&format!(
-                " AND {not}EXISTS (SELECT 1 FROM joppa.object_links l LEFT JOIN joppa.object_aliases a ON a.workspace=l.workspace AND a.address=l.target JOIN joppa.objects t ON t.workspace=l.workspace AND t.address=COALESCE(a.target,l.target) WHERE l.workspace=o.workspace AND l.relation=${}::text AND l.source=o.address AND (t.present OR $2))",
-                params.len()
-            ));
-            continue;
-        }
-        params.push(*path);
-        let value = format!(
-            "{} #> ${}::text[]",
-            crate::computed_fields::DATA_SQL,
-            params.len()
-        );
-        let not = if *empty { "" } else { "NOT " };
-        sql.push_str(&format!(
-            " AND {not}COALESCE({value},'null'::jsonb) IN ({NONE})"
-        ));
-    }
-    let rows = client.query(&sql, &params).await?;
-    let set: BTreeSet<String> = rows.iter().map(|row| row.get(0)).collect();
-    Ok(kept.keep(set))
+    Box::pin(sql::empty_filled(
+        client,
+        workspace,
+        archived,
+        kinds,
+        &tests,
+        kept,
+        outer_within,
+    ))
+    .await
 }
 
 /// The conditions of each read: the workspace $1, the archived nodes with $2 and the types $3.

@@ -81,7 +81,8 @@ pub(super) async fn plain_within(
         set,
         exclude: false,
     };
-    let kept = keep::narrow(client, workspace, filter, archived, start, within).await?;
+    let narrow = keep::narrow(client, workspace, filter, archived, start, within);
+    let kept = Box::pin(narrow).await?;
     let (descendants, exclude) = (kept.set.map(|s| s.into_iter().collect()), kept.exclude);
     let envelope::Data {
         text: data,

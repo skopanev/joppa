@@ -62,6 +62,29 @@ impl<'a> Graph<'a> {
         graph
     }
 
+    /// Build a scoped graph from pre-queried children and links without scanning `w.objects`.
+    pub fn scoped(
+        w: &'a Workspace,
+        children: BTreeMap<&'a str, Vec<&'a str>>,
+        linked: BTreeMap<&'a str, BTreeSet<&'a str>>,
+        tones: BTreeMap<String, String>,
+    ) -> Self {
+        let types = schema(w).types;
+        let rules = types
+            .iter()
+            .map(|(k, t)| (k.clone(), computed(t)))
+            .collect();
+        Graph {
+            w,
+            types,
+            rules,
+            children,
+            linked,
+            linked_absent: BTreeMap::new(),
+            tones,
+        }
+    }
+
     /// Give the graph the status tones that the rules of `from` status read.
     pub fn set_tones(&mut self, tones: BTreeMap<String, String>) {
         self.tones = tones;

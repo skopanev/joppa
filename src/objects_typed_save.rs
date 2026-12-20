@@ -136,13 +136,13 @@ pub fn reset_changed(w: &mut Workspace, command: &Command, position: u64, at: &s
     reset_changed_at(w, command, position, at, None)
 }
 
-/// `reset_changed` scoped to `only` when the write touched at most that one object key.
+/// `reset_changed` scoped to `only` when the write touched at most those object keys.
 pub fn reset_changed_at(
     w: &mut Workspace,
     command: &Command,
     position: u64,
     at: &str,
-    only: Option<&str>,
+    only: Option<&BTreeSet<String>>,
 ) -> Result<()> {
     let types = schema(w).types;
     let migrated = w.test_rules_migrated;
@@ -158,11 +158,12 @@ pub fn reset_changed_at(
     let any = |key: &str| edited.as_deref() == Some(key);
     // From the epoch of rename_keeps_results, a new title of a test node changes no test.
     let renames = commands::epoch_reached(w, commands::RENAME_KEEPS_RESULTS, position);
-    if renames {
-        match only {
-            Some(k) => crate::test_nodes::keep_former_titles_key(w, &types, k, position),
-            None => crate::test_nodes::keep_former_titles(w, &types, position),
+    if renames && let Some(keys) = only {
+        for k in keys {
+            crate::test_nodes::keep_former_titles_key(w, &types, k, position);
         }
+    } else if renames {
+        crate::test_nodes::keep_former_titles(w, &types, position);
     }
     let quiet = |kind: &str| {
         renames
@@ -195,9 +196,8 @@ pub fn reset_changed_at(
             (old != new, content(&old) != content(&new))
         }
     };
-    let single = only.and_then(|k| w.objects.get_key_value(k)).into_iter();
     let iter: Box<dyn Iterator<Item = (&String, &std::sync::Arc<Object>)>> = match only {
-        Some(_) => Box::new(single),
+        Some(keys) => Box::new(keys.iter().filter_map(|k| w.objects.get_key_value(k))),
         None => Box::new(w.objects.iter()),
     };
     let changed: Vec<String> = iter
@@ -221,12 +221,12 @@ pub fn reset_changed_at(
                         untitled(&before.data, quiet),
                     );
                     if contracts {
-                        data = std::borrow::Cow::Owned(
-                            contract_with(w, &types, &o.kind, &data, unordered).into_owned(),
-                        );
-                        old = std::borrow::Cow::Owned(
-                            contract_with(w, &types, &o.kind, &old, unordered).into_owned(),
-                        );
+                        let c = |v: &Value| {
+                            std::borrow::Cow::Owned(
+                                contract_with(w, &types, &o.kind, v, unordered).into_owned(),
+                            )
+                        };
+                        (data, old) = (c(&data), c(&old));
                     }
                     let (links, related) = edges(before, current);
                     // From the epoch on, any new parent, edge or data value resets. A revision
