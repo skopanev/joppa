@@ -4,9 +4,9 @@
 //! blocked nodes. No query has a recursive part, so the planner sees the true small sizes.
 //! The nodes of the edges come by the primary key, so the read does not scan the workspace.
 //!
-//! - A target is satisfied when it is missing, when it is archived and its type has no status
-//!   rule, when its data with the computed values contains the `done` rule of its type, or when
-//!   its type has a status rule and its tone is green.
+//! - A target is satisfied when it is missing, when it is archived, when its data with the
+//!   computed values contains the `done` rule of its type, or when its type has a status rule
+//!   and its tone is green.
 //! - A node is blocked when a `depends_on` target of the node or of an ancestor is not satisfied.
 //! - `dependents` counts the present open nodes that wait on a present open node through a chain
 //!   of `depends_on` edges. A satisfied node in the chain stops it.
@@ -128,7 +128,7 @@ static EDGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             WHERE l.workspace=$1 AND l.relation='depends_on'
         ), nodes AS (
             SELECT o.address,o.present,CASE
-                WHEN NOT o.present THEN NOT COALESCE(t.status,false)
+                WHEN NOT o.present THEN true
                 WHEN jsonb_typeof(t.done)='object' AND jsonb_strip_nulls(COALESCE(o.computed,'{{}}'::jsonb)) @> t.done THEN true
                 WHEN jsonb_typeof(t.done)='object' AND {data} @> t.done THEN true
                 WHEN COALESCE(t.status,false) THEN {tone}='green'

@@ -114,6 +114,7 @@ fn the_query_reads_the_rules_of_the_schema() {
     // The status rule and the done rule come from the board projection, not from type names.
     assert!(EDGES.contains("first_view->'object_types'"));
     assert!(EDGES.contains("k.value->'done'"));
+    assert!(EDGES.contains("WHEN NOT o.present THEN true"));
     assert!(!EDGES.contains("RECURSIVE"));
     assert!(!EDGES.contains("'task'") && !EDGES.contains("'stage'"));
 }

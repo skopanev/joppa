@@ -104,14 +104,26 @@ async fn done_rule_refusals_and_archived_ac_still_blocks() -> Result<()> {
         ensure!(res.is_err(), "expected refusal for {bad_done}, got {res:?}");
     }
 
-    // Archiving a status-bearing AC (status children) does NOT satisfy depends_on, while a missing target does.
+    // Archiving any target (including status-bearing AC and red status:own test) satisfies depends_on,
+    // agreeing with default edge hiding and empty:["relations.depends_on"].
     cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"requirement","id":"rq2","revision":0,"parent":null,"data":{"title":"R2","owner":"owner","body":"Rule"},"reason":"Init"})).await?;
     cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"ac","id":"arch_ac","revision":0,"parent":"requirement:rq2","data":{"title":"Arch AC","owner":"owner"},"reason":"Init"})).await?;
     cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"ac","id":"host_ac","revision":0,"parent":"requirement:rq2","data":{"title":"Host AC","owner":"owner"},"reason":"Init"})).await?;
+    cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"test","id":"red_own","revision":0,"parent":"ac:host_ac","data":{"title":"red_own","owner":"owner"},"reason":"Init"})).await?;
     cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"task","id":"wait_ac","revision":0,"parent":"ac:host_ac","data":{"title":"Wait AC","owner":"owner","stage":"todo"},"relations":{"depends_on":{"edges":[{"to":"ac:arch_ac"}]}},"reason":"Init"})).await?;
+    cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"task","id":"wait_red","revision":0,"parent":"ac:host_ac","data":{"title":"Wait Red","owner":"owner","stage":"todo"},"relations":{"depends_on":{"edges":[{"to":"test:red_own"}]}},"reason":"Init"})).await?;
     cmd_ok(&w, &w.bot, json!({"op":"save_object","kind":"task","id":"wait_ghost","revision":0,"parent":"ac:host_ac","data":{"title":"Wait Ghost","owner":"owner","stage":"todo"},"reason":"Init"})).await?;
 
-    cmd_ok(&w, &w.bot, json!({"op":"archive_object","target":"ac:arch_ac","revision":1,"reason":"Archive untested AC"})).await?;
+    // Turn test:red_own red before archiving so both a red status:own target and an AC target are tested.
+    mcp_ok(&w, &w.bot, "joppa_record_results", json!({"commit":"3333333","results":[{"test":"test:red_own","status":"fail"}]})).await?;
+    let before = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"task:wait_ac,task:wait_red","fields":["blocked"]})).await?;
+    ensure!(
+        before["items"][0]["blocked"] == true && before["items"][1]["blocked"] == true,
+        "live status targets must block before archive: {before}"
+    );
+
+    cmd_ok(&w, &w.bot, json!({"op":"archive_object","target":"ac:arch_ac","revision":1,"reason":"Retire AC"})).await?;
+    cmd_ok(&w, &w.bot, json!({"op":"archive_object","target":"test:red_own","revision":1,"reason":"Retire red test"})).await?;
     // Insert a dangling link to a missing target on wait_ghost to verify missing targets do not block.
     w.pool
         .get()
@@ -122,10 +134,24 @@ async fn done_rule_refusals_and_archived_ac_still_blocks() -> Result<()> {
         )
         .await?;
 
-    let check = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"task:wait_ac,task:wait_ghost","fields":["blocked","dependents"]})).await?;
+    let check = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":"task:wait_ac,task:wait_red,task:wait_ghost","fields":["blocked","dependents"]})).await?;
     ensure!(
-        check["items"][0]["blocked"] == true && check["items"][1]["blocked"] == false,
-        "archived AC must still block while missing target must not: {check}"
+        check["items"][0]["blocked"] == false
+            && check["items"][1]["blocked"] == false
+            && check["items"][2]["blocked"] == false,
+        "archived status targets and missing target must not block: {check}"
     );
+    // Default read agrees: blocked is false, archived depends_on targets are hidden, and both filters keep the waiters.
+    for addr in ["task:wait_ac", "task:wait_red"] {
+        let def = mcp_ok(&w, &w.bot, "joppa_objects", json!({"address":addr,"fields":["blocked","relations"]})).await?;
+        let edges = def["relations"]["depends_on"]["edges"].as_array().cloned().unwrap_or_default();
+        ensure!(def["blocked"] == false && edges.is_empty(), "default read {addr}: {def}");
+    }
+    let empty_dep = mcp_ok(&w, &w.bot, "joppa_objects", json!({"kind":"task","empty":["relations.depends_on"]})).await?;
+    let unblocked = mcp_ok(&w, &w.bot, "joppa_objects", json!({"kind":"task","blocked":false})).await?;
+    for addr in ["task:wait_ac", "task:wait_red"] {
+        ensure!(item_addrs(&empty_dep).contains(&addr.to_owned()), "empty relations.depends_on missed {addr}: {empty_dep}");
+        ensure!(item_addrs(&unblocked).contains(&addr.to_owned()), "blocked=false missed {addr}: {unblocked}");
+    }
     Ok(())
 }
