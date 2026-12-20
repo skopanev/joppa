@@ -228,6 +228,11 @@ impl Bound {
             && self.filter.assignee.is_none()
             && self.data.is_none()
     }
+
+    /// True when the bound address set is empty and cannot match any node.
+    pub(super) fn is_empty(&self) -> bool {
+        !self.exclude && self.descendants.as_ref().is_some_and(Vec::is_empty)
+    }
 }
 
 static NONE: Option<String> = None;

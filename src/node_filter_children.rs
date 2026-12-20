@@ -10,9 +10,13 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
-use tokio_postgres::types::ToSql;
+
+#[path = "node_filter_children_scope.rs"]
+mod scope;
 
 const MAX_LEVELS: usize = 2;
+/// Candidate set limit for narrowing child and parent lookups before using workspace memo.
+const SCOPE_LIMIT: usize = 1_500;
 
 /// The direct-child and direct-parent filters of one node filter.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -50,6 +54,15 @@ fn depth(f: &NodeFilter) -> usize {
 
 fn any_archived(f: &NodeFilter) -> bool {
     f.archived() || f.children.all().any(any_archived)
+}
+
+/// Refuse archived tones inside nested child or parent filters when `allow_archived` is false.
+pub(super) fn check_archived(filter: &NodeFilter, allow_archived: bool) -> Result<()> {
+    ensure!(
+        allow_archived || !any_archived(filter),
+        sql::ARCHIVED_REFUSAL
+    );
+    Ok(())
 }
 
 fn items(a: &Value, name: &str) -> Result<Option<Vec<NodeFilter>>> {
@@ -97,18 +110,40 @@ pub(super) async fn narrow(
     filter: &NodeFilter,
     allow_archived: bool,
     mut kept: Kept,
+    outer_within: Option<&BTreeSet<String>>,
 ) -> Result<Kept> {
+    check_archived(filter, allow_archived)?;
     for child in filter.children.has.iter().flatten() {
-        kept = kept.keep(parents(client, workspace, child, allow_archived).await?);
+        let within = kept.only().or(outer_within);
+        if within.is_some_and(BTreeSet::is_empty) {
+            return Ok(kept.keep(BTreeSet::new()));
+        }
+        let set = parents(client, workspace, child, allow_archived, within).await?;
+        kept = kept.keep(set);
     }
     for child in filter.children.no.iter().flatten() {
-        kept = kept.skip(parents(client, workspace, child, allow_archived).await?);
+        let within = kept.only().or(outer_within);
+        if within.is_some_and(BTreeSet::is_empty) {
+            return Ok(kept);
+        }
+        let set = parents(client, workspace, child, allow_archived, within).await?;
+        kept = kept.skip(set);
     }
     for parent in filter.children.has_parent.iter().flatten() {
-        kept = kept.keep(kids(client, workspace, parent, allow_archived).await?);
+        let within = kept.only().or(outer_within);
+        if within.is_some_and(BTreeSet::is_empty) {
+            return Ok(kept.keep(BTreeSet::new()));
+        }
+        let set = kids(client, workspace, parent, allow_archived, within).await?;
+        kept = kept.keep(set);
     }
     for parent in filter.children.no_parent.iter().flatten() {
-        kept = kept.skip(kids(client, workspace, parent, allow_archived).await?);
+        let within = kept.only().or(outer_within);
+        if within.is_some_and(BTreeSet::is_empty) {
+            return Ok(kept);
+        }
+        let set = kids(client, workspace, parent, allow_archived, within).await?;
+        kept = kept.skip(set);
     }
     Ok(kept)
 }
@@ -119,6 +154,7 @@ async fn kids(
     workspace: &str,
     parent: &NodeFilter,
     allow_archived: bool,
+    within: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>> {
     ensure!(
         allow_archived || !any_archived(parent),
@@ -128,23 +164,32 @@ async fn kids(
     let match_archived = allow_archived && parent.archived();
     let key =
         format!("parent {workspace} {allow_archived} {sub_allow} {match_archived} {parent:?}");
-    let read = async {
-        let bound = Box::pin(sql::plain(client, workspace, parent, false, sub_allow)).await?;
-        let child = if allow_archived { "TRUE" } else { "c.present" };
-        let present = if match_archived { "TRUE" } else { "o.present" };
-        let query = format!(
-            "SELECT c.address FROM joppa.objects c
-             LEFT JOIN joppa.object_aliases a ON a.workspace = c.workspace AND a.address = c.parent
-             JOIN joppa.objects o ON o.workspace = c.workspace AND o.address = COALESCE(a.target, c.parent)
-             WHERE c.workspace = $1 AND {child} AND {present} AND {}",
-            bound.clause(2)
-        );
-        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
-        params.extend(bound.params());
-        let rows = client.query(&query, &params).await?;
-        Ok(rows.iter().map(|r| r.get(0)).collect())
+    let full = scope::kids_all(
+        client,
+        workspace,
+        parent,
+        allow_archived,
+        sub_allow,
+        match_archived,
+    );
+    let narrowed = async {
+        match within {
+            Some(set) => {
+                scope::kids_in(
+                    client,
+                    workspace,
+                    parent,
+                    allow_archived,
+                    sub_allow,
+                    match_archived,
+                    set,
+                )
+                .await
+            }
+            None => Ok(BTreeSet::new()),
+        }
     };
-    super::memo::cached(key, read).await
+    super::memo::cached_within(key, within, SCOPE_LIMIT, full, narrowed).await
 }
 
 async fn parents(
@@ -152,6 +197,7 @@ async fn parents(
     workspace: &str,
     child: &NodeFilter,
     allow_archived: bool,
+    within: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>> {
     ensure!(
         allow_archived || !any_archived(child),
@@ -160,30 +206,14 @@ async fn parents(
     let sub_allow = allow_archived && any_archived(child);
     let match_archived = allow_archived && child.archived();
     let key = format!("child {workspace} {sub_allow} {match_archived} {child:?}");
-    let read = read(client, workspace, child, sub_allow, match_archived);
-    super::memo::cached(key, read).await
-}
-
-/// The parents of the direct children that match `child`. Without `match_archived` the SQL
-/// names `o.present`, so each plan reads the partial indexes of the present nodes.
-async fn read(
-    client: &impl GenericClient,
-    workspace: &str,
-    child: &NodeFilter,
-    sub_allow: bool,
-    match_archived: bool,
-) -> Result<BTreeSet<String>> {
-    let bound = Box::pin(sql::plain(client, workspace, child, false, sub_allow)).await?;
-    let present = if match_archived { "TRUE" } else { "o.present" };
-    let query = format!(
-        "SELECT DISTINCT COALESCE(a.target, o.parent)
-         FROM joppa.objects o
-         LEFT JOIN joppa.object_aliases a ON a.workspace = o.workspace AND a.address = o.parent
-         WHERE o.workspace = $1 AND {present} AND o.parent IS NOT NULL AND {}",
-        bound.clause(2)
-    );
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
-    params.extend(bound.params());
-    let rows = client.query(&query, &params).await?;
-    Ok(rows.iter().map(|r| r.get(0)).collect())
+    let full = scope::parents_all(client, workspace, child, sub_allow, match_archived);
+    let narrowed = async {
+        match within {
+            Some(set) => {
+                scope::parents_in(client, workspace, child, sub_allow, match_archived, set).await
+            }
+            None => Ok(BTreeSet::new()),
+        }
+    };
+    super::memo::cached_within(key, within, SCOPE_LIMIT, full, narrowed).await
 }

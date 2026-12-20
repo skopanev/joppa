@@ -7,6 +7,9 @@ use anyhow::Result;
 use std::collections::BTreeSet;
 use tokio_postgres::GenericClient;
 
+/// Candidate set limit for narrowing `data_any`, `data_all`, and `data_none` by primary key.
+const SETS_SCOPE_LIMIT: usize = 250;
+
 /// The nodes that the filters keep: every node without a set, else the nodes of the set, or
 /// with `exclude` every node outside it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -71,6 +74,16 @@ pub(super) async fn narrow(
     mut kept: Kept,
     within: Option<&BTreeSet<String>>,
 ) -> Result<Kept> {
+    crate::node_filter::children::check_archived(filter, archived)?;
+    if let (Some(own), Some(outer)) = (kept.set.as_mut().filter(|_| !kept.exclude), within) {
+        own.retain(|a| outer.contains(a));
+    }
+    if kept.only().is_some_and(BTreeSet::is_empty) || within.is_some_and(BTreeSet::is_empty) {
+        return Ok(Kept {
+            set: Some(BTreeSet::new()),
+            exclude: false,
+        });
+    }
     let present = if archived { "TRUE" } else { "o.present" };
     if filter.keeps() {
         let scope: Option<Vec<&String>> = kept.only().or(within).map(|set| set.iter().collect());
@@ -90,6 +103,9 @@ pub(super) async fn narrow(
         }
         let rows = client.query(&sql, &params).await?;
         kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
+        if kept.only().is_some_and(BTreeSet::is_empty) {
+            return Ok(kept);
+        }
     }
     if filter.assignee.as_deref() == Some("") {
         // A node with an assignee of 1 or more characters is assigned. The index of the
@@ -106,10 +122,29 @@ pub(super) async fn narrow(
         kept = kept.skip(crate::node_filter::memo::cached(key, read).await?);
     }
     let kinds = filter.kinds.as_deref();
-    kept = by_sets(client, workspace, &filter.sets, kinds, archived, kept).await?;
+    kept = by_sets(
+        client,
+        workspace,
+        &filter.sets,
+        kinds,
+        archived,
+        kept,
+        within,
+    )
+    .await?;
+    if kept.only().is_some_and(BTreeSet::is_empty) {
+        return Ok(kept);
+    }
     kept = crate::node_filter::fields::narrow(client, workspace, filter, archived, kept, within)
         .await?;
-    kept = crate::node_filter::children::narrow(client, workspace, filter, archived, kept).await?;
+    if kept.only().is_some_and(BTreeSet::is_empty) {
+        return Ok(kept);
+    }
+    kept = crate::node_filter::children::narrow(client, workspace, filter, archived, kept, within)
+        .await?;
+    if kept.only().is_some_and(BTreeSet::is_empty) {
+        return Ok(kept);
+    }
     let Some(wanted) = filter.blocked else {
         return Ok(kept);
     };
@@ -128,7 +163,16 @@ pub async fn kept_by_sets(
     workspace: &str,
     filters: &DataSets,
 ) -> Result<Kept> {
-    by_sets(client, workspace, filters, None, false, Kept::default()).await
+    by_sets(
+        client,
+        workspace,
+        filters,
+        None,
+        false,
+        Kept::default(),
+        None,
+    )
+    .await
 }
 
 /// The nodes that data_any, data_all and data_none keep within `kept` and the types `kinds`.
@@ -139,6 +183,7 @@ pub(super) async fn by_sets(
     kinds: Option<&[String]>,
     archived: bool,
     mut kept: Kept,
+    outer_within: Option<&BTreeSet<String>>,
 ) -> Result<Kept> {
     if filters
         .any
@@ -152,20 +197,23 @@ pub(super) async fn by_sets(
     }
     let (keep, skip) = filters.groups();
     if !keep.is_empty() {
-        let within = kept.only();
+        let within = kept.only().or(outer_within);
         let set = addresses(client, workspace, archived, kinds, within, &keep, " AND ").await?;
         kept = kept.keep(set);
     }
     if !skip.is_empty() {
-        let within = kept.only();
+        if kept.only().is_some_and(BTreeSet::is_empty) {
+            return Ok(kept);
+        }
+        let within = kept.only().or(outer_within);
         let set = addresses(client, workspace, archived, kinds, within, &skip, " OR ").await?;
         kept = kept.skip(set);
     }
     Ok(kept)
 }
 
-/// The addresses of sets::addresses. A read without `within` keeps them in the read memo, so
-/// tiers with the same set filters run its SQL one time.
+/// The addresses of sets::addresses. Small candidate sets use primary-key reads and larger
+/// sets reuse the workspace snapshot memo.
 async fn addresses(
     client: &impl GenericClient,
     workspace: &str,
@@ -175,14 +223,10 @@ async fn addresses(
     groups: &[Vec<String>],
     join: &str,
 ) -> Result<BTreeSet<String>> {
-    let read = sets::addresses(client, workspace, archived, kinds, within, groups, join);
-    match within {
-        Some(_) => read.await,
-        None => {
-            let key = format!("sets {workspace} {archived} {kinds:?} {join} {groups:?}");
-            crate::node_filter::memo::cached(key, read).await
-        }
-    }
+    let key = format!("sets {workspace} {archived} {kinds:?} {join} {groups:?}");
+    let full = sets::addresses(client, workspace, archived, kinds, None, groups, join);
+    let narrow = sets::addresses(client, workspace, archived, kinds, within, groups, join);
+    crate::node_filter::memo::cached_within(key, within, SETS_SCOPE_LIMIT, full, narrow).await
 }
 
 /// The addresses of the types $2 that not_data ($3), has_tests ($4), comment_prefix ($5),

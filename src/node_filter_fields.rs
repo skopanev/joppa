@@ -121,9 +121,14 @@ pub(super) async fn narrow(
             ));
         }
         let rows = client.query(&sql, &params).await?;
-        kept = kept.keep(rows.iter().map(|row| row.get(0)).collect());
+        let set: BTreeSet<String> = rows
+            .iter()
+            .map(|row| row.get::<_, String>(0))
+            .filter(|a| outer_within.is_none_or(|scope| scope.contains(a)))
+            .collect();
+        kept = kept.keep(set);
     }
-    kept = range::narrow(client, workspace, filter, archived, kept).await?;
+    kept = range::narrow(client, workspace, filter, archived, kept, outer_within).await?;
     let (empty, filled) = (
         filter.empty.iter().flatten(),
         filter.filled.iter().flatten(),
@@ -135,6 +140,9 @@ pub(super) async fn narrow(
         return Ok(kept);
     }
     let within: Option<Vec<&String>> = kept.only().or(outer_within).map(|set| set.iter().collect());
+    if within.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(kept.keep(BTreeSet::new()));
+    }
     let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace, &archived, kinds];
     let mut sql = format!("SELECT o.address FROM joppa.objects o WHERE {COMMON}");
     if let Some(ref ids) = within {

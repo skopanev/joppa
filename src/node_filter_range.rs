@@ -17,6 +17,8 @@ use tokio_postgres::types::ToSql;
 
 /// The most keys of `range`.
 const MOST: usize = 100;
+/// Candidate set limit for narrowing `range` by primary key before falling back to workspace memo.
+const SCOPE_LIMIT: usize = 8_000;
 /// The refusal of a malformed `range`.
 const RANGE: &str = "range maps 1 to 100 data field names or dotted paths to at least one of gt, gte, lt and lte, all non-empty strings or all numbers, e.g. {\"due_date\":{\"gte\":\"2026-12-09\",\"lte\":\"2026-12-15\"}}";
 
@@ -81,28 +83,27 @@ fn one(key: &str, rule: &Value) -> Result<Range> {
     })
 }
 
-/// The nodes within `kept` that `range` keeps. A read of the whole workspace runs one time
-/// for each read (node_filter_memo.rs).
+/// The nodes within `kept` (and optional `outer_within`) that `range` keeps.
 pub(super) async fn narrow(
     client: &impl GenericClient,
     workspace: &str,
     filter: &crate::node_filter::NodeFilter,
     archived: bool,
     kept: Kept,
+    outer_within: Option<&BTreeSet<String>>,
 ) -> Result<Kept> {
     let Some(ranges) = &filter.range else {
         return Ok(kept);
     };
-    let within: Option<Vec<String>> = kept.only().map(|set| set.iter().cloned().collect());
-    let read = rows(client, workspace, archived, &filter.kinds, ranges, &within);
-    let set = match within.is_none() {
-        true => {
-            let kinds = &filter.kinds;
-            let key = format!("range {workspace} {archived} {kinds:?} {ranges:?}");
-            memo::cached(key, read).await?
-        }
-        false => read.await?,
+    let scope = kept.only().or(outer_within);
+    let kinds = &filter.kinds;
+    let key = format!("range {workspace} {archived} {kinds:?} {ranges:?}");
+    let full = rows(client, workspace, archived, kinds, ranges, None);
+    let narrowed = async {
+        let ids: Option<Vec<String>> = scope.map(|set| set.iter().cloned().collect());
+        rows(client, workspace, archived, kinds, ranges, ids.as_deref()).await
     };
+    let set = memo::cached_within(key, scope, SCOPE_LIMIT, full, narrowed).await?;
     Ok(kept.keep(set))
 }
 
@@ -115,7 +116,7 @@ async fn rows(
     archived: bool,
     kinds: &Option<Vec<String>>,
     ranges: &[Range],
-    within: &Option<Vec<String>>,
+    within: Option<&[String]>,
 ) -> Result<BTreeSet<String>> {
     let present = if archived { "TRUE" } else { "o.present" };
     let mut params: Vec<&(dyn ToSql + Sync)> = vec![&workspace];
@@ -123,7 +124,7 @@ async fn rows(
         "SELECT o.address FROM joppa.objects o CROSS JOIN LATERAL (SELECT {} AS d) x WHERE o.workspace=$1 AND {present}",
         crate::computed_fields::DATA_SQL
     );
-    if let Some(within) = within {
+    if let Some(within) = &within {
         params.push(within);
         sql.push_str(&format!(" AND o.address=ANY(${}::text[])", params.len()));
     }
