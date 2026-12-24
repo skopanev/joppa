@@ -61,10 +61,30 @@ async fn cache_hit_stalled_timeout_and_revoked_reader_enforcement() -> Result<()
         "repeated prompt must hit query cache with 0 extra provider calls"
     );
 
-    // Stalled provider returns word matches within 1000ms timeout (+ small overhead).
+    // Slow provider under the 10s query timeout still returns hybrid vector matches.
+    let (slow_fake, slow_endpoint) = world::provider().await?;
+    let slow_embedder = Embedder::new("test-key".into(), slow_endpoint)?;
+    slow_fake.delay_ms.store(1_500, Ordering::SeqCst);
+    let slow_ok = store::search::find_with(
+        &pool,
+        "bot",
+        &ws,
+        "extend membership",
+        &filter,
+        10,
+        Some(&slow_embedder),
+        cur_flags,
+    )
+    .await?;
+    ensure!(
+        slow_ok["mode"] == "hybrid" && slow_ok["semantic_status"] == "ready",
+        "1.5s provider reply must keep hybrid semantic results: {slow_ok}"
+    );
+
+    // Stalled provider over the 10s timeout returns word matches (+ small overhead).
     let (stall_fake, stall_endpoint) = world::provider().await?;
     let stall_embedder = Embedder::new("test-key".into(), stall_endpoint)?;
-    stall_fake.delay_ms.store(5_000, Ordering::SeqCst);
+    stall_fake.delay_ms.store(12_000, Ordering::SeqCst);
     let t_stall = Instant::now();
     let stalled = store::search::find_with(
         &pool,
@@ -81,7 +101,7 @@ async fn cache_hit_stalled_timeout_and_revoked_reader_enforcement() -> Result<()
     ensure!(
         stalled["semantic_status"] == "unavailable"
             && item_keys(&stalled).iter().any(|(_, id, _)| id == "word")
-            && stall_ms < 1_600,
+            && (9_900..11_500).contains(&stall_ms),
         "stalled search took {stall_ms}ms: {stalled}"
     );
 
