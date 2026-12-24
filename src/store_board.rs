@@ -43,8 +43,13 @@ pub(super) async fn project_selected(
     selected: Option<std::collections::BTreeSet<String>>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
-    // The reports of earlier records join this projection (record_pending.rs).
-    let pending = super::record_pending::take(client, workspace).await?;
+    // Unstarted small pending reports join this projection; an active chunked bulk flush keeps
+    // its queue in board_cache unless this write triggers a full rebuild (`selected.is_none()`).
+    let pending = if selected.is_some() {
+        super::record_pending::take_if_unstarted(client, workspace).await?
+    } else {
+        super::record_pending::take(client, workspace).await?
+    };
     let meta = super::state_rows::project(client, workspace, state, previous).await?;
     let state_ms = started.elapsed().as_millis();
     let summary = super::state_rows::changed_summaries(state, selected.as_ref());
@@ -116,7 +121,7 @@ pub(super) async fn project_selected(
     super::objects::project(client, workspace, state, events, selected.as_ref()).await?;
     let objects_ms = t_objects.elapsed().as_millis();
     let t_board = std::time::Instant::now();
-    client.execute("INSERT INTO joppa.board_cache(workspace,position,state,summary,signals,first_view) VALUES($1,$2,COALESCE($3::text::jsonb,'{}'::jsonb),$4::text::jsonb,$5::text::jsonb,$6::text::jsonb) ON CONFLICT (workspace) DO UPDATE SET position=EXCLUDED.position,state=COALESCE($3::text::jsonb,board_cache.state),summary=EXCLUDED.summary,signals=EXCLUDED.signals,first_view=EXCLUDED.first_view || CASE WHEN board_cache.first_view ? 'legacy_receipts_version' THEN jsonb_build_object('legacy_receipts_version',board_cache.first_view->'legacy_receipts_version') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'status_projection' THEN jsonb_build_object('status_projection',board_cache.first_view->'status_projection') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'parent_hash_version' AND NOT EXCLUDED.first_view ? 'parent_hash_version' THEN jsonb_build_object('parent_hash_version',board_cache.first_view->'parent_hash_version') ELSE '{}'::jsonb END",
+    client.execute("INSERT INTO joppa.board_cache(workspace,position,state,summary,signals,first_view) VALUES($1,$2,COALESCE($3::text::jsonb,'{}'::jsonb),$4::text::jsonb,$5::text::jsonb,$6::text::jsonb) ON CONFLICT (workspace) DO UPDATE SET position=EXCLUDED.position,state=COALESCE($3::text::jsonb,board_cache.state),summary=EXCLUDED.summary,signals=EXCLUDED.signals,first_view=EXCLUDED.first_view || CASE WHEN board_cache.first_view ? 'legacy_receipts_version' THEN jsonb_build_object('legacy_receipts_version',board_cache.first_view->'legacy_receipts_version') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'status_projection' THEN jsonb_build_object('status_projection',board_cache.first_view->'status_projection') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'parent_hash_version' AND NOT EXCLUDED.first_view ? 'parent_hash_version' THEN jsonb_build_object('parent_hash_version',board_cache.first_view->'parent_hash_version') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'pending_reports' THEN jsonb_build_object('pending_reports',board_cache.first_view->'pending_reports') ELSE '{}'::jsonb END || CASE WHEN board_cache.first_view ? 'pending_after' THEN jsonb_build_object('pending_after',board_cache.first_view->'pending_after') ELSE '{}'::jsonb END",
         &[&workspace,&(position as i64),&meta,&"{}",&"{}",&first_view.to_string()]).await?;
     let board_ms = t_board.elapsed().as_millis();
     let t_status = std::time::Instant::now();

@@ -118,3 +118,83 @@ pub(super) async fn read(
     }
     Ok(results)
 }
+
+/// Format only the dimension keys of `fields` so `Prune` groups rows identically to SQL `dims`.
+fn dims_subset(fields: Option<&Value>, keys: &[String]) -> Option<String> {
+    let map = fields?.as_object()?;
+    if keys.is_empty() {
+        return None;
+    }
+    if keys.len() == 1 {
+        let k = &keys[0];
+        let v = map.get(k)?;
+        return Some(json!({ k: v }).to_string());
+    }
+    let mut sub = serde_json::Map::new();
+    for k in keys {
+        if let Some(v) = map.get(k) {
+            sub.insert(k.clone(), v.clone());
+        }
+    }
+    (!sub.is_empty()).then(|| Value::Object(sub).to_string())
+}
+
+/// Stream incoming hot reports with `message` and full `fields` inline so decided rows skip
+/// `reports_details::fill`. When `tests` is `None`, scans by `report_id` and filters via `prune`.
+pub(super) async fn read_inline(
+    client: &impl GenericClient,
+    workspace: &str,
+    only: &[i64],
+    tests: Option<&[String]>,
+    keys: &[String],
+    track_tags: bool,
+    prune: &mut Prune<'_>,
+) -> Result<Vec<(i64, TestResult)>> {
+    let (sql, rows) = match tests {
+        Some(tests) => {
+            let sql = "SELECT t.report_id,t.address,t.status,t.status_name,t.message,t.fields::text FROM joppa.test_results t JOIN joppa.test_reports r ON r.id=t.report_id WHERE r.workspace=$1 AND r.default_branch AND NOT r.dirty AND t.report_id=ANY($2) AND t.address=ANY($3) ORDER BY t.report_id DESC, t.ctid";
+            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 3] =
+                [&workspace, &only, &tests];
+            (sql, client.query_raw(sql, params).await?)
+        }
+        None => {
+            let sql = "SELECT t.report_id,t.address,t.status,t.status_name,t.message,t.fields::text FROM joppa.test_results t JOIN joppa.test_reports r ON r.id=t.report_id WHERE r.workspace=$1 AND r.default_branch AND NOT r.dirty AND t.report_id=ANY($2) ORDER BY t.report_id DESC, t.ctid";
+            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 2] = [&workspace, &only];
+            (sql, client.query_raw(sql, params).await?)
+        }
+    };
+    let _ = sql;
+    futures_util::pin_mut!(rows);
+    let mut results = vec![];
+    while let Some(r) = futures_util::TryStreamExt::try_next(&mut rows).await? {
+        let address: &str = r.get(1);
+        if tests.is_none() && !prune.tracks(address) {
+            continue;
+        }
+        let report: i64 = r.get(0);
+        let status: &str = r.get(2);
+        let fields_text = r.get::<_, Option<String>>(5);
+        let parsed = fields_text
+            .as_deref()
+            .and_then(|f| serde_json::from_str::<Value>(f).ok());
+        let dims = dims_subset(parsed.as_ref(), keys);
+        let tag = track_tags
+            .then(|| tag_from_fields(parsed.as_ref(), keys))
+            .flatten();
+        if !prune.keep(report, address, dims.as_deref(), tag.as_ref(), status) {
+            continue;
+        }
+        results.push((
+            report,
+            TestResult {
+                address: address.to_owned(),
+                status: status.to_owned(),
+                duration_ms: None,
+                message: r.get(4),
+                status_name: r.get(3),
+                fields: parsed,
+            },
+        ));
+    }
+    Ok(results)
+}

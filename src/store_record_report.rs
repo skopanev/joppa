@@ -51,8 +51,14 @@ pub(super) async fn record_report(
             let at = (base_position, position);
             super::search_pending::add(tx, workspace, selected.as_ref(), at).await?;
             super::state_rows::project(tx, workspace, &state, Some(&previous)).await?;
-            super::record_pending::hold(tx, workspace, op.report, (base_position, position))
-                .await?;
+            super::record_pending::hold(
+                tx,
+                workspace,
+                op.report,
+                op.tests as usize,
+                (base_position, position),
+            )
+            .await?;
         }
         _ => {
             search::project(tx, workspace, &state, position, selected.as_ref()).await?;

@@ -88,6 +88,11 @@ impl<'a> Prune<'a> {
         }
     }
 
+    /// True when `address` maps to at least one tracked test slot.
+    pub(super) fn tracks(&self, address: &str) -> bool {
+        self.slots_of.contains_key(address)
+    }
+
     /// The newest record key of `report`'s commit, or the report's own key without a commit.
     pub(super) fn top_commit(&self, report: i64) -> Option<Key> {
         let r = self.reports.get(&report)?;

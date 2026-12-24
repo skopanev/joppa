@@ -39,7 +39,9 @@ mod delta;
 mod dimensions;
 #[path = "objects_projection.rs"]
 mod projection;
-pub(super) use delta::update as update_status_projection;
+pub(super) use delta::{
+    ChunkStatus, update as update_status_projection, update_chunk as update_status_projection_chunk,
+};
 use projection::apply_rollups;
 pub(super) use projection::{
     STATUS_PROJECTION_VERSION, rebuild as rebuild_status_projection, stored_statuses,

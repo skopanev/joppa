@@ -19,6 +19,9 @@ pub(in crate::store) async fn store_column(
     Ok(())
 }
 
+/// Chunk size for projection column updates (`unnest` avoids JSON wrapper overhead per row).
+const STORE_CHUNK: usize = 2_000;
+
 /// Store one value for each listed object in `column`. Every other row keeps its value.
 pub(in crate::store) async fn store_rows(
     client: &impl GenericClient,
@@ -27,12 +30,54 @@ pub(in crate::store) async fn store_rows(
     rows: &[Value],
 ) -> Result<()> {
     let sql = format!(
-        "UPDATE joppa.objects o SET {column}=x.value FROM jsonb_to_recordset($2::text::jsonb) x(address text,value jsonb) WHERE o.workspace=$1 AND o.address=x.address AND o.{column} IS DISTINCT FROM x.value"
+        "UPDATE joppa.objects o SET {column}=v.val FROM unnest($2::text[],$3::text[]) AS x(address,raw) CROSS JOIN LATERAL (SELECT x.raw::jsonb AS val) v WHERE o.workspace=$1 AND o.address=x.address AND o.{column} IS DISTINCT FROM v.val"
     );
-    for part in rows.chunks(crate::store::stream::PART) {
-        client
-            .execute(&sql, &[&workspace, &json!(part).to_string()])
-            .await?;
+    for part in rows.chunks(STORE_CHUNK) {
+        let mut addrs: Vec<&str> = Vec::with_capacity(part.len());
+        let mut vals: Vec<Option<String>> = Vec::with_capacity(part.len());
+        for row in part {
+            let Some(addr) = row["address"].as_str() else {
+                continue;
+            };
+            addrs.push(addr);
+            let val = row
+                .get("value")
+                .filter(|v| !v.is_null())
+                .map(Value::to_string);
+            vals.push(val);
+        }
+        if !addrs.is_empty() {
+            client.execute(&sql, &[&workspace, &addrs, &vals]).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Store one value from `values` for each address in `targets` without cloning `Value` trees.
+pub(in crate::store) async fn store_map(
+    client: &impl GenericClient,
+    workspace: &str,
+    column: &str,
+    targets: &[String],
+    values: &std::collections::BTreeMap<String, Value>,
+) -> Result<()> {
+    let sql = format!(
+        "UPDATE joppa.objects o SET {column}=v.val FROM unnest($2::text[],$3::text[]) AS x(address,raw) CROSS JOIN LATERAL (SELECT x.raw::jsonb AS val) v WHERE o.workspace=$1 AND o.address=x.address AND o.{column} IS DISTINCT FROM v.val"
+    );
+    for part in targets.chunks(STORE_CHUNK) {
+        let mut addrs: Vec<&str> = Vec::with_capacity(part.len());
+        let mut vals: Vec<Option<String>> = Vec::with_capacity(part.len());
+        for addr in part {
+            addrs.push(addr.as_str());
+            let val = values
+                .get(addr)
+                .filter(|v| !v.is_null())
+                .map(Value::to_string);
+            vals.push(val);
+        }
+        if !addrs.is_empty() {
+            client.execute(&sql, &[&workspace, &addrs, &vals]).await?;
+        }
     }
     Ok(())
 }

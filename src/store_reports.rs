@@ -63,6 +63,27 @@ pub(in crate::store) async fn state_statuses_wanted(
     keys: &[String],
     wanted: Option<&[super::reports_dims::DimTag]>,
 ) -> Result<(std::collections::BTreeMap<String, Value>, Loaded)> {
+    let (statuses, _, loaded) =
+        state_statuses_incoming(client, workspace, state, targets, keys, wanted, &[]).await?;
+    Ok((statuses, loaded))
+}
+
+/// `state_statuses_wanted` with incoming report IDs for the inline hot scan, returning each
+/// criterion's `oldest_order` for parent AC recombination.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn state_statuses_incoming(
+    client: &impl GenericClient,
+    workspace: &str,
+    state: &crate::model::Workspace,
+    targets: &[String],
+    keys: &[String],
+    wanted: Option<&[super::reports_dims::DimTag]>,
+    incoming: &[i64],
+) -> Result<(
+    std::collections::BTreeMap<String, Value>,
+    std::collections::BTreeMap<String, Option<i64>>,
+    Loaded,
+)> {
     if targets.is_empty() {
         return Ok(Default::default());
     }
@@ -72,19 +93,31 @@ pub(in crate::store) async fn state_statuses_wanted(
     }
     crate::probe::count(&crate::probe::STATUS);
     let checks = crate::manual_checks::Checks::of(state, targets);
-    let (reports, results) = results_of_wanted(
+    let (reports, results, inline_ids, non_inline) = results_of_wanted(
         client,
         workspace,
         &criteria,
         keys,
         rules.reset_on_change,
         wanted,
+        incoming,
     )
     .await?;
-    let mut statuses = compute(criteria, &reports, &results, &rules, &checks)?;
+    let (mut statuses, orders) = compute_with_orders(
+        criteria,
+        &reports,
+        &results,
+        &rules,
+        &checks,
+        (&inline_ids, &non_inline),
+    )?;
     super::reports_details::fill(client, workspace, &mut statuses, &rules).await?;
-    Ok((statuses, (reports, results)))
+    Ok((statuses, orders, (reports, results)))
 }
+
+#[path = "store_reports_combine.rs"]
+mod combine;
+pub(in crate::store) use combine::pure_report_statuses;
 
 #[path = "store_reports_criteria.rs"]
 mod criteria;
@@ -100,7 +133,9 @@ pub(super) async fn results_of(
     keys: &[String],
     reset: bool,
 ) -> Result<(std::sync::Arc<Vec<Report>>, Vec<(i64, TestResult)>)> {
-    results_of_wanted(client, workspace, criteria, keys, reset, None).await
+    let (reports, results, _, _) =
+        results_of_wanted(client, workspace, criteria, keys, reset, None, &[]).await?;
+    Ok((reports, results))
 }
 
 async fn results_of_wanted(
@@ -110,18 +145,24 @@ async fn results_of_wanted(
     keys: &[String],
     reset: bool,
     wanted: Option<&[super::reports_dims::DimTag]>,
-) -> Result<(std::sync::Arc<Vec<Report>>, Vec<(i64, TestResult)>)> {
+    incoming: &[i64],
+) -> Result<(
+    std::sync::Arc<Vec<Report>>,
+    Vec<(i64, TestResult)>,
+    std::collections::HashSet<i64>,
+    std::collections::HashSet<String>,
+)> {
     let tests: std::collections::BTreeSet<String> = criteria
         .iter()
         .filter_map(|(_, saved, _)| saved.as_ref())
         .flat_map(|current| current.keys.iter().flatten().cloned())
         .collect();
     if tests.is_empty() {
-        return Ok((Default::default(), vec![]));
+        return Ok(Default::default());
     }
     let (reports, report_dims) = super::reports_cache::reports(client, workspace).await?;
     let tests: Vec<String> = tests.into_iter().collect();
-    let results = rows::rows(
+    let (results, inline_ids, non_inline) = rows::rows(
         client,
         workspace,
         &reports,
@@ -131,116 +172,16 @@ async fn results_of_wanted(
         keys,
         reset,
         wanted,
+        incoming,
     )
     .await?;
-    Ok((reports, results))
+    Ok((reports, results, inline_ids, non_inline))
 }
+
+#[path = "store_reports_compute.rs"]
+mod compute_mod;
+pub(in crate::store) use compute_mod::compute;
+use compute_mod::compute_with_orders;
 
 #[path = "store_reports_rows.rs"]
 mod rows;
-
-/// The status of each criterion from loaded reports and results. The manual checks decide a
-/// criterion without test nodes (manual_checks.rs).
-pub(super) fn compute<'a>(
-    criteria: Vec<(String, Option<Listed>, Boundary)>,
-    reports: &[Report],
-    results: impl IntoIterator<Item = &'a (i64, TestResult)>,
-    rules: &crate::result_shape::ResultShape,
-    checks: &crate::manual_checks::Checks,
-) -> Result<std::collections::BTreeMap<String, Value>> {
-    // Each criterion reads only the results of its own tests. The grouping keeps every row,
-    // duplicates included, and the input order for each address, so a status costs its own
-    // results and not every result of the workspace.
-    let mut by_test: std::collections::BTreeMap<&str, Vec<(i64, &TestResult)>> = Default::default();
-    for (id, result) in results {
-        by_test
-            .entry(result.address.as_str())
-            .or_default()
-            .push((*id, result));
-    }
-    let index = crate::ac_tests::ReportIndex::new(reports);
-    let mut statuses = std::collections::BTreeMap::new();
-    for (address, saved, boundary) in criteria {
-        let current = saved.as_ref();
-        let tests = current.map(|r| r.tests.as_slice()).unwrap_or_default();
-        let draft = current.is_some_and(|r| r.draft);
-        let own: Vec<(i64, TestResult)> = tests
-            .iter()
-            .flat_map(|test| by_test.get(test.as_str()).into_iter().flatten())
-            .map(|(id, row)| (*id, (*row).clone()))
-            .collect();
-        // After migrate_test_nodes, each test counts from the reset of its own node. The rows of
-        // each stored name of the node count under the name of the test.
-        let keys = current.map(|r| r.keys.as_slice()).unwrap_or_default();
-        let status = match current.and_then(|r| r.boundaries.as_ref()) {
-            Some(boundaries) => crate::test_nodes::combine(
-                tests
-                    .iter()
-                    .zip(boundaries)
-                    .zip(keys)
-                    .map(|((test, b), keys)| {
-                        let own: Vec<(i64, TestResult)> = keys
-                            .iter()
-                            .flat_map(|key| by_test.get(key.as_str()).into_iter().flatten())
-                            .map(|(id, row)| {
-                                let address = test.clone();
-                                (
-                                    *id,
-                                    TestResult {
-                                        address,
-                                        ..(*row).clone()
-                                    },
-                                )
-                            })
-                            .collect();
-                        crate::ac_tests::criterion_status_indexed(
-                            std::slice::from_ref(test),
-                            false,
-                            *b,
-                            &index,
-                            &own,
-                            rules,
-                        )
-                    })
-                    .collect(),
-            ),
-            None => crate::ac_tests::criterion_status_indexed(
-                tests, draft, boundary, &index, &own, rules,
-            ),
-        };
-        let manual = tests
-            .is_empty()
-            .then(|| checks.decide(&address, boundary, rules.reset_on_change));
-        let (status, manual) = match manual.flatten() {
-            Some((manual, expires)) => (manual, Some(expires)),
-            None => (status, None),
-        };
-        // The deciding row of each test: its report and the stored names of the test, for the
-        // message and the fields (reports_details.rs).
-        let names: Vec<Vec<String>> = match current.and_then(|r| r.boundaries.as_ref()) {
-            Some(_) => keys.to_vec(),
-            None => tests.iter().map(|t| vec![t.clone()]).collect(),
-        };
-        let rows: Vec<Option<i64>> = status.tests.iter().map(|t| t.row).collect();
-        let mut status = serde_json::to_value(status)?;
-        let each = status["tests"].as_array_mut().into_iter().flatten();
-        for ((test, row), names) in each.zip(rows).zip(names) {
-            if let Some(report) = row {
-                test["row"] = json!({"report": report, "names": names});
-            }
-        }
-        // A manual status also gives the tone of a criterion without test nodes, and the date
-        // of a deciding pass that expires: the check run finds it by this value.
-        if let Some(expires) = manual {
-            status["manual"] = json!(true);
-            if let Some(day) = expires {
-                status["valid_until"] = json!(day.to_string());
-            }
-        }
-        status["address"] = json!(address);
-        status["tests_revision"] = json!(current.map(|r| r.revision));
-        status["tests_saved_by"] = json!(current.map(|r| &r.actor));
-        statuses.insert(address, status);
-    }
-    Ok(statuses)
-}

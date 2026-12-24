@@ -1,26 +1,31 @@
 //! Part of `reports`: the rows of joppa.test_results that can still decide a status.
-//! Large bulk reads (`> 250` tests) start with a 4-report hot pass (expanded to complete
-//! commits) before widening to `NEWEST` + per-tag reports, and dimension-scoped updates skip
-//! older reports that only affect untouched combinations.
-use super::super::reports_dims::{
-    DimTag, ReportDimsMap, expand_commits, possible_dims, tag_matches,
-};
+//! Incoming report updates start with Pass 0 (`store_reports_hot.rs`) over only the incoming
+//! commits with inline details, large bulk reads (`> 250` tests) start with a 4-report hot pass
+//! before widening, and dimension-scoped updates skip reports affecting untouched combinations.
+use super::super::reports_dims::{DimTag, ReportDimsMap, expand_commits, possible_dims};
 use super::super::reports_prune::{Key, Prune};
 use super::*;
 use crate::ac_tests::{Boundary, Listed, Report, TestResult};
 use std::collections::{HashMap, HashSet};
 
+#[path = "store_reports_hot.rs"]
+mod hot_pass;
 #[path = "store_reports_read.rs"]
 mod reader;
+use hot_pass::PassZero;
 use reader::{read, remaining_work};
 
-const HOT: usize = 4;
-const HOT_MIN_TESTS: usize = 250;
-const NEWEST: usize = 32;
-const PER_TAG: usize = 16;
-const MAX_FIRST: usize = 128;
+pub(super) const HOT: usize = 4;
+pub(super) const HOT_MIN_TESTS: usize = 250;
+pub(super) const NEWEST: usize = 32;
+pub(super) const PER_TAG: usize = 16;
+pub(super) const MAX_FIRST: usize = 128;
 
-/// The kept rows of `tests`: (report, result).
+/// Loaded `(rows, inline_report_ids, non_inline_addresses)`. Rows from an `inline_report_ids`
+/// report whose test keys do not intersect `non_inline_addresses` skip `reports_details::fill`.
+pub(super) type RowsOut = (Vec<(i64, TestResult)>, HashSet<i64>, HashSet<String>);
+
+/// The kept rows of `tests` plus inline-details metadata for `reports_details::fill`.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn rows(
     client: &impl GenericClient,
@@ -32,25 +37,74 @@ pub(super) async fn rows(
     keys: &[String],
     reset: bool,
     wanted: Option<&[DimTag]>,
-) -> Result<Vec<(i64, TestResult)>> {
+    incoming: &[i64],
+) -> Result<RowsOut> {
     let mut prune = Prune::new(reports, criteria, reset);
+    let possible: Option<HashMap<i64, Option<Vec<DimTag>>>> = (!keys.is_empty()).then(|| {
+        reports
+            .iter()
+            .map(|r| (r.id, possible_dims(report_dims.get(&r.id), keys)))
+            .collect()
+    });
+    let (mut decided_rows, inline_ids, non_inline, active_tests) = match hot_pass::run(
+        client,
+        workspace,
+        reports,
+        report_dims,
+        possible.as_ref(),
+        tests,
+        keys,
+        wanted,
+        incoming,
+        &mut prune,
+    )
+    .await?
+    {
+        PassZero::Done(out) => return Ok(out),
+        PassZero::Continue {
+            decided_rows,
+            inline_ids,
+            non_inline,
+            active_tests,
+        } => {
+            if !decided_rows.is_empty() || !non_inline.is_empty() {
+                prune = Prune::new(reports, criteria, reset);
+            }
+            (decided_rows, inline_ids, non_inline, active_tests)
+        }
+    };
     if reports.len() <= NEWEST {
-        return read(client, workspace, tests, keys, None, false, &mut prune).await;
+        decided_rows.extend(
+            read(
+                client,
+                workspace,
+                &active_tests,
+                keys,
+                None,
+                false,
+                &mut prune,
+            )
+            .await?,
+        );
+        return Ok((decided_rows, inline_ids, non_inline));
     }
-    if !keys.is_empty() {
-        return rows_with_dims(
+    if let Some(possible) = &possible {
+        let rest = rows_with_dims(
             client,
             workspace,
             reports,
-            report_dims,
+            possible,
             criteria,
-            tests,
+            &active_tests,
             keys,
             reset,
             wanted,
+            !decided_rows.is_empty(),
             &mut prune,
         )
-        .await;
+        .await?;
+        decided_rows.extend(rest);
+        return Ok((decided_rows, inline_ids, non_inline));
     }
     let key = |r: &Report| (r.order, r.received_us);
     let mut order: Vec<Key> = reports.iter().map(key).collect();
@@ -63,25 +117,27 @@ pub(super) async fn rows(
     let mut kept = read(
         client,
         workspace,
-        tests,
+        &active_tests,
         keys,
         Some(&first),
         false,
         &mut prune,
     )
     .await?;
-    let open: HashSet<&String> = tests
+    let open: HashSet<&String> = active_tests
         .iter()
         .filter(|t| !prune.decided(t, threshold))
         .collect();
     if open.is_empty() {
-        return Ok(kept);
+        decided_rows.extend(kept);
+        return Ok((decided_rows, inline_ids, non_inline));
     }
     kept.retain(|(_, r)| !open.contains(&r.address));
     let open: Vec<String> = open.into_iter().cloned().collect();
     let mut fresh = Prune::new(reports, criteria, reset);
     kept.extend(read(client, workspace, &open, keys, None, false, &mut fresh).await?);
-    Ok(kept)
+    decided_rows.extend(kept);
+    Ok((decided_rows, inline_ids, non_inline))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -89,35 +145,28 @@ async fn rows_with_dims<'a>(
     client: &impl GenericClient,
     workspace: &str,
     reports: &'a [Report],
-    report_dims: &ReportDimsMap,
+    possible: &HashMap<i64, Option<Vec<DimTag>>>,
     criteria: &[(String, Option<Listed>, Boundary)],
     tests: &[String],
     keys: &[String],
     reset: bool,
     wanted: Option<&[DimTag]>,
+    ran_hot: bool,
     prune: &mut Prune<'a>,
 ) -> Result<Vec<(i64, TestResult)>> {
-    let possible: HashMap<i64, Option<Vec<DimTag>>> = reports
-        .iter()
-        .map(|r| (r.id, possible_dims(report_dims.get(&r.id), keys)))
-        .collect();
     let mut sorted: Vec<&Report> = reports.iter().collect();
     sorted.sort_unstable_by_key(|b| std::cmp::Reverse((b.order, b.received_us)));
-
-    // Pass 1A: on bulk sets (>250 tests), check the newest 4 reports first so recently uploaded
-    // tests finish without scanning 48-128 older reports.
     let mut decided_rows: Vec<(i64, TestResult)> = vec![];
     let mut active_tests: Vec<String> = tests.to_vec();
-    if active_tests.len() > HOT_MIN_TESTS && sorted.len() > HOT {
+    if !ran_hot && active_tests.len() > HOT_MIN_TESTS && sorted.len() > HOT {
         let hot = expand_commits(reports, sorted.iter().take(HOT).map(|r| r.id));
         if hot.len() < reports.len() {
-            let hot_slice = Some(hot.as_slice());
             let mut hot_rows = read(
                 client,
                 workspace,
                 &active_tests,
                 keys,
-                hot_slice,
+                Some(&hot),
                 true,
                 prune,
             )
@@ -125,7 +174,7 @@ async fn rows_with_dims<'a>(
             let hot_set: HashSet<i64> = hot.iter().copied().collect();
             let (open, _) = remaining_work(
                 reports,
-                &possible,
+                possible,
                 &hot_set,
                 &active_tests,
                 keys.len(),
@@ -143,39 +192,18 @@ async fn rows_with_dims<'a>(
             *prune = Prune::new(reports, criteria, reset);
         }
     }
-
-    let mut seed: HashSet<i64> = sorted.iter().take(NEWEST).map(|r| r.id).collect();
-    let mut seen_per_tag: HashMap<&DimTag, usize> = HashMap::new();
-    for r in &sorted {
-        let Some(Some(tags)) = possible.get(&r.id) else {
-            continue;
-        };
-        for tag in tags {
-            if let Some(combos) = wanted
-                && !combos.iter().any(|c| tag_matches(tag, c))
-            {
-                continue;
-            }
-            let count = seen_per_tag.entry(tag).or_insert(0);
-            if *count < PER_TAG && seed.len() < MAX_FIRST {
-                seed.insert(r.id);
-                *count += 1;
-            }
-        }
-    }
-    let first = expand_commits(reports, seed.into_iter());
+    let first = hot_pass::seed_first(reports, &sorted, possible, wanted);
     if first.len() >= reports.len() {
         decided_rows
             .extend(read(client, workspace, &active_tests, keys, None, false, prune).await?);
         return Ok(decided_rows);
     }
-    let first_slice = Some(first.as_slice());
     let mut kept = read(
         client,
         workspace,
         &active_tests,
         keys,
-        first_slice,
+        Some(&first),
         true,
         prune,
     )
@@ -183,7 +211,7 @@ async fn rows_with_dims<'a>(
     let first_set: HashSet<i64> = first.iter().copied().collect();
     let (open, mut needed) = remaining_work(
         reports,
-        &possible,
+        possible,
         &first_set,
         &active_tests,
         keys.len(),

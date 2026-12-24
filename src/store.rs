@@ -50,7 +50,7 @@ mod history_items;
 mod record_bind;
 #[path = "store_record_pending.rs"]
 mod record_pending;
-pub use record_pending::flush_reports;
+pub use record_pending::{PourHold, flush_report_step, flush_reports, hold_pending_pour};
 #[path = "store_record_report.rs"]
 mod record_report;
 #[path = "store_remote.rs"]
