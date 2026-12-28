@@ -1,6 +1,13 @@
 //! Smaller shapes of large read replies, for clients with a reply size limit.
 use serde_json::Value;
 
+fn path_or_null(value: &Value, path: &str) -> Value {
+    path.split('.')
+        .try_fold(value, |cur, key| cur.get(key))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 /// Resolve a requested field that is not a direct top-level key of `item`: derived keys,
 /// `status` (the signal tone), dotted paths (`data.x`), and bare typed data fields.
 fn projected_field(item: &Value, field: &str) -> Option<Value> {
@@ -11,12 +18,7 @@ fn projected_field(item: &Value, field: &str) -> Option<Value> {
         return Some(item["signal"]["tone"].clone());
     }
     if field.contains('.') {
-        let value = field
-            .split('.')
-            .try_fold(item, |cur, key| cur.get(key))
-            .cloned()
-            .unwrap_or(Value::Null);
-        return Some(value);
+        return Some(path_or_null(item, field));
     }
     let head = crate::read_compact::head(field);
     if !crate::read_compact::LIST_FIELDS.contains(&head)
@@ -34,10 +36,23 @@ fn projected_field(item: &Value, field: &str) -> Option<Value> {
 
 /// Keep only the named keys of one list item. The address always stays.
 pub fn keep_fields(item: &mut Value, fields: &[String]) {
+    let needs_detail = fields.iter().any(|f| {
+        item.get(f.as_str()).is_none()
+            && crate::read_compact::LIST_DETAIL_FIELDS.contains(&crate::read_compact::head(f))
+    });
+    let detail = needs_detail.then(|| crate::read_compact::list_detail(item));
     let extra: Vec<(&str, Value)> = fields
         .iter()
         .filter(|f| item.get(f.as_str()).is_none())
-        .filter_map(|f| projected_field(item, f).map(|v| (f.as_str(), v)))
+        .filter_map(|f| {
+            let head = crate::read_compact::head(f);
+            let value = if crate::read_compact::LIST_DETAIL_FIELDS.contains(&head) {
+                detail.as_ref().map(|d| path_or_null(d, f))
+            } else {
+                projected_field(item, f)
+            };
+            value.map(|v| (f.as_str(), v))
+        })
         .collect();
     for (field, value) in extra {
         item[field] = value;
@@ -149,5 +164,31 @@ mod tests {
         let out = keep_item_fields(single.clone(), Some(&["title".into()]));
         assert_eq!(out, single);
         assert!(out.get("items").is_none());
+    }
+
+    #[test]
+    fn keep_fields_keeps_relations_alongside_list_detail_fields() {
+        let mut item = json!({
+            "address": "ac:a",
+            "revision": 3,
+            "relations": {"depends_on": {"edges": [{"to": "ac:b"}]}},
+            "comments_count": 1,
+            "files_count": 0,
+            "annotations": {"comments": {"n1": {"actor": "owner", "at": "2026-12-28T00:00:00Z", "text": "Hi"}}}
+        });
+        let wanted = [
+            "relations",
+            "revision",
+            "comments_count",
+            "files_count",
+            "comments_latest",
+        ]
+        .map(String::from);
+        keep_fields(&mut item, &wanted);
+        assert_eq!(item["relations"]["depends_on"]["edges"][0]["to"], "ac:b");
+        assert_eq!(item["revision"], 3);
+        assert_eq!(item["comments_count"], 1);
+        assert_eq!(item["files_count"], 0);
+        assert_eq!(item["comments_latest"][0]["id"], "n1");
     }
 }

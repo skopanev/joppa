@@ -107,7 +107,7 @@ pub(super) async fn objects(
         let limit = joppa::relation_members::page(q.limit);
         let needs = store::CardNeeds {
             all_versions,
-            ..Default::default()
+            ..joppa::read_compact::list_needs(fields.as_deref())
         };
         let read = store::relation_members_with(
             &app.pool,
@@ -125,11 +125,7 @@ pub(super) async fn objects(
         Ok(filter) => filter,
         Err(e) => return result(Err(e)),
     };
-    // A list with the fields blocked or dependents reads the dependency facts.
-    let dependency = store::CardNeeds {
-        dependency: joppa::read_compact::list_needs(fields.as_deref()).dependency,
-        ..Default::default()
-    };
+    let needs = joppa::read_compact::list_needs(fields.as_deref());
     result(
         store::read_objects_with(
             &app.pool,
@@ -148,7 +144,7 @@ pub(super) async fn objects(
                 all_versions,
                 order,
             },
-            dependency,
+            needs,
         )
         .await
         .map(|reply| derived_one(reply, q.address.is_some(), fields.as_deref()))

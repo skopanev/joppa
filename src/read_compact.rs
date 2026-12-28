@@ -55,7 +55,11 @@ pub fn list_item(item: &Value, fields: Option<&[String]>) -> Value {
                 .any(|f| LIST_DETAIL_FIELDS.contains(&head(f)))
                 .then(|| list_detail(item));
             for field in fields {
-                out.insert(field.clone(), fields::value(item, detail.as_ref(), field));
+                let d = LIST_DETAIL_FIELDS
+                    .contains(&head(field))
+                    .then_some(detail.as_ref())
+                    .flatten();
+                out.insert(field.clone(), fields::value(item, d, field));
             }
         }
         None => {

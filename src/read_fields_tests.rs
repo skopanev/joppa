@@ -66,3 +66,29 @@ fn a_detail_key_on_a_list_and_an_older_text_field_stay_refused() {
     })
     .unwrap();
 }
+
+#[test]
+fn list_item_keeps_relations_when_fields_include_list_detail_keys() {
+    let item = json!({
+        "address": "ac:a",
+        "revision": 4,
+        "relations": {"depends_on": {"edges": [{"to": "ac:b"}]}},
+        "comments_count": 2,
+        "files_count": 1,
+        "annotations": {"comments": {"c1": {"actor": "owner", "at": "2026-12-28T00:00:00Z", "text": "Note"}}}
+    });
+    let fields = names(&[
+        "relations",
+        "revision",
+        "comments_count",
+        "files_count",
+        "comments_latest",
+    ]);
+    let out = crate::read_compact::list_item(&item, Some(&fields));
+    assert_eq!(out["address"], "ac:a");
+    assert_eq!(out["revision"], 4);
+    assert_eq!(out["relations"]["depends_on"]["edges"][0]["to"], "ac:b");
+    assert_eq!(out["comments_count"], 2);
+    assert_eq!(out["files_count"], 1);
+    assert_eq!(out["comments_latest"][0]["id"], "c1");
+}
