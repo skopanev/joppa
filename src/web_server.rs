@@ -151,6 +151,7 @@ pub async fn serve(pool: Pool, host: &str, port: u16) -> Result<()> {
         .route("/api/workspaces/{workspace}/history", get(history))
         .route("/api/workspaces/{workspace}/tree", get(tree_schema))
         .route("/api/workspaces/{workspace}/commands", post(command))
+        .route("/api/workspaces/{workspace}/batch", post(batch))
         .route("/api/workspaces/{workspace}/order", post(reorder))
         .route("/api/workspaces/{workspace}/dependencies", post(dependency))
         // The axum default is 2 MB. The upload checks the 50 MiB limit itself.

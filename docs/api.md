@@ -6,7 +6,8 @@ Read [objects](objects.md) before you edit documents. Write new text by the
 ## Requests
 
 - MCP: `POST /mcp` over HTTPS. The actor comes from OAuth or a private service credential of the server. An agent names itself with `alias`.
-- Commands: `POST /api/workspaces/{workspace}/commands` with `{"request_id":"unique-id","command":{...}}` and `Authorization: Bearer <token>`.
+- Commands: `POST /api/workspaces/{workspace}/commands` with `{"request_id":"unique-id","command":{...}}` and `Authorization: Bearer <token>`. Optional `X-Joppa-Alias` header or `"alias"` body field names the agent.
+- Batches: `POST /api/workspaces/{workspace}/batch` with `{"request_id":"unique-id","defaults"?:{...},"operations":[{"ref"?: "...","command":{...}}]}` (1 to 100 entries) and `Authorization: Bearer <token>`. Runs atomically with `$ref`, `request_id` receipt replay, and optional `X-Joppa-Alias` / `"alias"`.
 - Reads: `GET /api/workspaces`, `GET /api/workspaces/{workspace}` and the routes `board`, `objects`, `search`, `history`, `tree` and `dependencies` under it.
 - Data reads: `POST /api/data` with a workspace read key. See [read key](#read-key) and [data reads](#data-reads).
 - Counts: `GET /api/workspaces/{workspace}/objects?count=true` gives `{"total": N}`, and `?group_by=kind,status` gives `{"total": N, "groups": [...]}`, with the node filters. See [counts](read-contract.md#counts).
