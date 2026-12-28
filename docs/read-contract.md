@@ -217,7 +217,7 @@ The same facts serve `joppa_objects`, the HTTP route `/objects` and `POST /api/d
 
 - A `depends_on` target is satisfied in these cases:
   - The target is missing.
-  - The target is archived and its type has the status rule `none` or no status rule.
+  - The target is archived.
   - The data of the target, with the computed values, contains the `done` rule of its type.
   - The type of the target has a status rule other than `none` and the target is green.
 - `done` of a type in `set_tree_schema` is a non-empty object of data values, such as
@@ -315,7 +315,7 @@ also gives the total. `group_by` with 0 or more than 3 keys is refused:
 ## Reads by address
 
 `docs/read-detail.md` gives the detail read, one revision, the revision headers, the read of
-up to 10 addresses in one call, and `fields` with `address`.
+up to 100 addresses in one call, and `fields` with `address`.
 
 ## Tests
 

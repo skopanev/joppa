@@ -141,7 +141,8 @@ the `data` node filter. Any other view in the link opens the tree.
 
 ## Generated IDs and batches
 
-Omit `id` when you create an object, a comment or a file. The server makes an 8-character
+Omit `id` when you create an object with `save_object`. A `note` or `attach` command takes an
+explicit `id`. The server makes an 8-character
 `[a-z0-9]` ID and returns the resolved `command`. An omitted field means a new identity.
 Null or an empty string is not an ID. Keep the IDs of existing objects when you edit them.
 Parents, members and owners must name existing objects or people. `data.assignee` takes a

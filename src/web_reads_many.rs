@@ -1,4 +1,4 @@
-//! Part of `reads`: the object read of up to 25 addresses in one request, separated by
+//! Part of `reads`: the object read of up to 100 addresses in one request, separated by
 //! commas, as the address read of joppa_objects. Flow view reads the facts of its steps with
 //! it. The reply gives `items` in the order of the request, each the list item of one object:
 //! address, kind, title, signal, item_id and present. `fields` keeps the named keys.
@@ -58,12 +58,26 @@ pub(super) async fn read(
             "parent_changed": reply["parent_changed"], "contract_hash": reply["contract_hash"],
             "blocked": reply["blocked"], "dependents": reply["dependents"]});
         if let Some(fields) = fields {
-            let named = joppa::read_compact::object_fields(&reply, None, fields);
-            let derived = fields
-                .iter()
-                .filter(|f| joppa::read_compact::DERIVED.contains(&f.as_str()));
-            for field in derived {
-                item[field.as_str()] = named[field.as_str()].clone();
+            let needs_detail = fields.iter().any(|f| {
+                joppa::read_compact::DETAIL_FIELDS.contains(&joppa::read_compact::head(f))
+            });
+            let detail = match needs_detail {
+                true => Some(joppa::read_compact::detail_keys(
+                    reply.clone(),
+                    asked,
+                    None,
+                )?),
+                false => None,
+            };
+            let named = joppa::read_compact::object_fields(&reply, detail.as_ref(), fields);
+            for field in fields {
+                if item.get(field.as_str()).is_none() {
+                    item[field.as_str()] = match field.as_str() {
+                        "archived" => json!(document["present"] == false),
+                        "data" => merged_data(&reply),
+                        _ => named[field.as_str()].clone(),
+                    };
+                }
             }
             joppa::read_shapes::keep_fields(&mut item, fields);
         }
@@ -77,6 +91,17 @@ pub(super) async fn read(
         out["missing"] = json!(missing);
     }
     Ok(out)
+}
+
+/// Authored document data merged with computed fields, matching HTTP object reads.
+fn merged_data(reply: &Value) -> Value {
+    let mut data = reply["document"]["data"].clone();
+    if let (Some(target), Some(computed)) = (data.as_object_mut(), reply["computed"].as_object()) {
+        for (key, value) in computed {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    data
 }
 
 #[derive(Deserialize)]

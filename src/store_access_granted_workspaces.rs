@@ -178,8 +178,11 @@ pub async fn revoke_domain(
 /// the member loses access at the next request. A domain grant still admits its domain. The
 /// last human member stays, and so does its grant.
 pub async fn remove_member(pool: &Pool, workspace: &str, actor: &str, id: &str) -> Result<Value> {
-    let (workspace, state) = human_member_of(pool, workspace, actor).await?;
-    commands::keeps_human_member(&state, id)?;
+    let (workspace, members) = human_member_of(pool, workspace, actor).await?;
+    ensure!(
+        members.iter().any(|(m, r)| m != id && r == "human"),
+        "the last human member cannot be removed"
+    );
     // The write removes the email grant in the transaction of the event (store_write_operations).
     let command = Command::RemoveMember {
         id: id.into(),
@@ -196,18 +199,44 @@ pub async fn remove_member(pool: &Pool, workspace: &str, actor: &str, id: &str) 
     Ok(json!({"workspace": workspace, "member": id, "removed": true}))
 }
 
-/// The workspace and its current state when `actor` is a human member of it. Any other member
-/// gets the human member rule, and an outsider gets "Workspace not found".
+/// The workspace and its members when `actor` is a human member of it. Any other member gets
+/// the human member rule, and an outsider gets "Workspace not found". Reads only the meta and
+/// member rows, never the full workspace state.
 pub(crate) async fn human_member_of(
     pool: &Pool,
     workspace: &str,
     actor: &str,
-) -> Result<(String, Workspace)> {
+) -> Result<(String, BTreeMap<String, String>)> {
     let conn = pool.get().await?;
     let workspace = resolve_workspace(&**conn, workspace).await?;
     access::check(&**conn, &workspace, actor, false).await?;
-    let (state, _) = state_rows::current(&**conn, &workspace).await?;
-    ensure!(state.deleted_at.is_none(), "Workspace not found");
-    commands::human_member(&state, actor)?;
-    Ok((workspace, state))
+    let rows = conn
+        .query(
+            "SELECT section, key, value::text FROM joppa.state_entries
+             WHERE workspace=$1 AND ((section='meta' AND key='') OR section='members')",
+            &[&workspace],
+        )
+        .await?;
+    let mut meta: Option<Value> = None;
+    let mut members = BTreeMap::new();
+    for row in rows {
+        let section: &str = row.get(0);
+        let key: String = row.get(1);
+        let value: Value = serde_json::from_str(row.get(2))?;
+        if section == "meta" {
+            meta = Some(value);
+        } else if let Some(role) = value.as_str() {
+            members.insert(key, role.to_owned());
+        }
+    }
+    let meta = meta.filter(|m| m["admin"].as_str().is_some_and(|a| !a.is_empty()));
+    let Some(meta) = meta else {
+        anyhow::bail!("current projection is missing; run backfill-board");
+    };
+    ensure!(meta["deleted_at"].is_null(), "Workspace not found");
+    ensure!(
+        members.get(actor).is_some_and(|r| r == "human"),
+        commands::HUMAN_MEMBER_REQUIRED
+    );
+    Ok((workspace, members))
 }

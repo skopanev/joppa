@@ -12,8 +12,8 @@ pub use crate::read_detail::{
 #[path = "read_fields.rs"]
 mod fields;
 pub use fields::{
-    DETAIL_FIELDS, LIST_DETAIL_FIELDS, card_needs, card_needs_for, check_fields, head, list_needs,
-    needs_data, object_fields,
+    DETAIL_FIELDS, LIST_DETAIL_FIELDS, LIST_FIELDS, card_needs, card_needs_for, check_fields, head,
+    list_needs, needs_data, object_fields,
 };
 #[path = "read_derived.rs"]
 mod derived;
