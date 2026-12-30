@@ -18,6 +18,7 @@ pub mod dependency_sql;
 pub mod digest_hex;
 pub mod embeddings;
 pub mod embeddings_limit;
+pub mod expect_children;
 pub mod field_limit;
 pub mod field_reset_rule;
 pub mod field_types;

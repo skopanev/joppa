@@ -44,7 +44,17 @@ fn the_save_object_options_name_id_parent_clean_data_and_relations() {
         .find(|(name, _)| *name == "save_object")
         .unwrap();
     let keys: Vec<&str> = fields.iter().map(|(key, _)| *key).collect();
-    assert_eq!(keys, ["id", "parent", "clean", "data", "relations"]);
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "parent",
+            "clean",
+            "expect_children",
+            "data",
+            "relations"
+        ]
+    );
     assert!(fields.iter().all(|(_, text)| !text.trim().is_empty()));
     for (name, _) in OPTIONAL_FIELDS {
         assert!(!MCP_HIDDEN.contains(name), "{name} is hidden");

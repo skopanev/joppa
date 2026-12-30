@@ -93,11 +93,16 @@ pub(super) async fn state_statuses_incoming(
     }
     crate::probe::count(&crate::probe::STATUS);
     let checks = crate::manual_checks::Checks::of(state, targets);
+    let strict: Vec<bool> = keys
+        .iter()
+        .map(|k| rules.fields.iter().any(|f| &f.name == k && f.strict))
+        .collect();
     let (reports, results, inline_ids, non_inline) = results_of_wanted(
         client,
         workspace,
         &criteria,
         keys,
+        &strict,
         rules.reset_on_change,
         wanted,
         incoming,
@@ -131,18 +136,21 @@ pub(super) async fn results_of(
     workspace: &str,
     criteria: &[(String, Option<Listed>, Boundary)],
     keys: &[String],
+    strict: &[bool],
     reset: bool,
 ) -> Result<(std::sync::Arc<Vec<Report>>, Vec<(i64, TestResult)>)> {
     let (reports, results, _, _) =
-        results_of_wanted(client, workspace, criteria, keys, reset, None, &[]).await?;
+        results_of_wanted(client, workspace, criteria, keys, strict, reset, None, &[]).await?;
     Ok((reports, results))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn results_of_wanted(
     client: &impl GenericClient,
     workspace: &str,
     criteria: &[(String, Option<Listed>, Boundary)],
     keys: &[String],
+    strict: &[bool],
     reset: bool,
     wanted: Option<&[super::reports_dims::DimTag]>,
     incoming: &[i64],
@@ -170,6 +178,7 @@ async fn results_of_wanted(
         criteria,
         &tests,
         keys,
+        strict,
         reset,
         wanted,
         incoming,

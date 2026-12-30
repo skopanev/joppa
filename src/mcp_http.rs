@@ -105,21 +105,24 @@ async fn endpoint(
     let start = std::time::Instant::now();
     let (reply, out_session) = joppa::write_key::scope(key_workspace.clone(), work).await;
     let ms = start.elapsed().as_millis();
-    if ms >= super::SLOW_REQUEST_MS {
+    let error = mcp_error_text(&reply);
+    if error.is_some() || ms >= super::SLOW_REQUEST_MS {
         // The log names the call, never its arguments or a token.
         let params = &message["params"];
         let method = message["method"].as_str().unwrap_or("-");
         let tool = params["name"].as_str().unwrap_or("-");
         let workspace = params["arguments"]["workspace"].as_str();
         let workspace = workspace.or(key_workspace.as_deref()).unwrap_or("-");
-        let status = match &reply {
-            Some(r) if r.get("error").is_some() => "error",
-            Some(_) => "ok",
-            None => "accepted",
-        };
-        eprintln!(
-            "joppa: slow mcp method={method} tool={tool} workspace={workspace} actor={actor} status={status} ms={ms}"
-        );
+        if let Some(err) = error {
+            eprintln!(
+                "joppa: mcp error method={method} tool={tool} workspace={workspace} actor={actor} ms={ms} error={err}"
+            );
+        } else {
+            let status = if reply.is_some() { "ok" } else { "accepted" };
+            eprintln!(
+                "joppa: slow mcp method={method} tool={tool} workspace={workspace} actor={actor} status={status} ms={ms}"
+            );
+        }
     }
     let mut response = match reply {
         Some(r) => Json(r).into_response(),
@@ -133,4 +136,53 @@ async fn endpoint(
             .insert(joppa::contract_revision::SESSION_HEADER, val);
     }
     response
+}
+
+/// Extract a single-line, bounded error summary from a JSON-RPC error or MCP `result.isError`.
+fn mcp_error_text(reply: &Option<Value>) -> Option<String> {
+    let r = reply.as_ref()?;
+    let raw = if let Some(err) = r.get("error") {
+        err["message"].as_str().unwrap_or("rpc error")
+    } else if r["result"]["isError"] == true {
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("tool error")
+    } else {
+        return None;
+    };
+    Some(
+        raw.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(200)
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_error_text_detects_rpc_and_tool_is_error() {
+        assert_eq!(mcp_error_text(&None), None);
+        assert_eq!(
+            mcp_error_text(&Some(
+                json!({"jsonrpc":"2.0","id":1,"result":{"content":[]}})
+            )),
+            None
+        );
+        assert_eq!(
+            mcp_error_text(&Some(
+                json!({"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"unknown method"}})
+            )),
+            Some("unknown method".to_owned())
+        );
+        assert_eq!(
+            mcp_error_text(&Some(json!({
+                "jsonrpc":"2.0","id":1,
+                "result":{"isError":true,"content":[{"type":"text","text":"stale\nrevision"}]}
+            }))),
+            Some("stale revision".to_owned())
+        );
+    }
 }

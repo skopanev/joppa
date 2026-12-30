@@ -29,6 +29,7 @@ pub fn legacy() -> ResultShape {
                 board: false,
                 target: None,
                 applies: None,
+                strict: false,
             },
             ResultField {
                 name: "duration_ms".into(),
@@ -40,6 +41,7 @@ pub fn legacy() -> ResultShape {
                 board: false,
                 target: None,
                 applies: None,
+                strict: false,
             },
         ],
         name: None,

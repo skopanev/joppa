@@ -181,7 +181,11 @@ pub fn enum_values(w: &crate::model::Workspace) -> Vec<crate::filter_dimensions:
         .map(|(field, mut values)| {
             values.sort();
             values.dedup();
-            crate::filter_dimensions::Dimension { field, values }
+            crate::filter_dimensions::Dimension {
+                field,
+                values,
+                strict: false,
+            }
         })
         .collect()
 }

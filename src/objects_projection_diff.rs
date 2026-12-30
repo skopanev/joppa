@@ -160,7 +160,7 @@ pub(super) fn changed_sets(
         let all_match = loaded.is_some_and(|(_, results)| {
             results
                 .iter()
-                .all(|(_, r)| dims::counts(r.fields.as_ref(), combo))
+                .all(|(_, r)| dims::counts(r.fields.as_ref(), combo, dimensions))
         });
         let combo_statuses: Option<BTreeMap<String, Value>> = if all_match {
             None
@@ -183,7 +183,7 @@ pub(super) fn changed_sets(
             };
             let counted = results
                 .iter()
-                .filter(|(_, r)| dims::counts(r.fields.as_ref(), combo));
+                .filter(|(_, r)| dims::counts(r.fields.as_ref(), combo, dimensions));
             Some(super::super::super::reports::compute(
                 criteria.clone(),
                 reports,

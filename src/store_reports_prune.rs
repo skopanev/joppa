@@ -131,30 +131,34 @@ impl<'a> Prune<'a> {
         address: &str,
         max_top: Key,
         tag: &DimTag,
+        strict: &[bool],
         wanted: Option<&[DimTag]>,
         all_none: &DimTag,
     ) -> bool {
         let Some(combos) = wanted else {
-            return self.decided_for_tag(address, max_top, tag, all_none);
+            return self.decided_for_tag(address, max_top, tag, strict, all_none);
         };
         if !self.decided_overall(address, max_top) {
             return false;
         }
         combos.iter().all(|combo| {
-            !super::reports_dims::tag_matches(tag, combo)
-                || self.decided_for_tag(address, max_top, combo, all_none)
+            !super::reports_dims::tag_matches(tag, combo, strict)
+                || self.decided_for_tag(address, max_top, combo, strict, all_none)
         })
     }
 
     /// True when every logical slot of `address` has a counted row strictly newer than `max_top`
-    /// for `tag` (or for the untagged `all_none` tuple, which counts for every combination).
+    /// for `tag` (or for the untagged `all_none` tuple when `all_none` counts for `tag`).
     pub(super) fn decided_for_tag(
         &self,
         address: &str,
         max_top: Key,
         tag: &DimTag,
+        strict: &[bool],
         all_none: &DimTag,
     ) -> bool {
+        let untagged_counts =
+            tag != all_none && super::reports_dims::tag_matches(all_none, tag, strict);
         self.slots_of.get(address).is_some_and(|all| {
             all.iter().all(|&slot| {
                 let exact = self
@@ -162,7 +166,7 @@ impl<'a> Prune<'a> {
                     .get(&(slot, tag.clone()))
                     .is_some_and(|best| *best > max_top);
                 exact
-                    || (tag != all_none
+                    || (untagged_counts
                         && self
                             .tag_best
                             .get(&(slot, all_none.clone()))

@@ -13,6 +13,7 @@ pub(super) fn seed_first(
     reports: &[Report],
     sorted: &[&Report],
     possible: &HashMap<i64, Option<Vec<DimTag>>>,
+    strict: &[bool],
     wanted: Option<&[DimTag]>,
 ) -> Vec<i64> {
     let mut seed: HashSet<i64> = sorted.iter().take(NEWEST).map(|r| r.id).collect();
@@ -23,7 +24,7 @@ pub(super) fn seed_first(
         };
         for tag in tags {
             if let Some(combos) = wanted
-                && !combos.iter().any(|c| tag_matches(tag, c))
+                && !combos.iter().any(|c| tag_matches(tag, c, strict))
             {
                 continue;
             }
@@ -90,6 +91,7 @@ pub(super) async fn run(
     possible: Option<&HashMap<i64, Option<Vec<DimTag>>>>,
     tests: &[String],
     keys: &[String],
+    strict: &[bool],
     wanted: Option<&[DimTag]>,
     incoming: &[i64],
     prune: &mut Prune<'_>,
@@ -121,16 +123,7 @@ pub(super) async fn run(
     let open: HashSet<&String> = match possible {
         Some(possible) => {
             let hot_set: HashSet<i64> = hot.iter().copied().collect();
-            remaining_work(
-                reports,
-                possible,
-                &hot_set,
-                tests,
-                keys.len(),
-                wanted,
-                prune,
-            )
-            .0
+            remaining_work(reports, possible, &hot_set, tests, strict, wanted, prune).0
         }
         None => tests
             .iter()

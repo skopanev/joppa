@@ -48,6 +48,8 @@ mod head;
 mod history_items;
 #[path = "store_record_bind.rs"]
 mod record_bind;
+#[path = "store_record_guards.rs"]
+mod record_guards;
 #[path = "store_record_pending.rs"]
 mod record_pending;
 pub use record_pending::{PourHold, flush_report_step, flush_reports, hold_pending_pour};

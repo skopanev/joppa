@@ -32,17 +32,19 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_record_results",
-            "Record test results (full run: unbound []).",
+            "Record test results.",
             json!({
                 "workspace":str_type(),
                 "commit":str_type(),
+                "request_id":str_type(),
+                "expected_revisions":obj_type(),
                 "dry_run":bool_type(),
                 "results":{
                     "type":"array",
                     "minItems":1,
                     "items":{
                         "type":"object",
-                        "properties":{"test":str_type(),"status":str_type()},
+                        "properties":{"test":str_type(),"status":str_type(),"expected_revision":int_type()},
                         "required":["test","status"]
                     }
                 }
@@ -81,7 +83,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_command",
-            "Run one write op (help: op or writing).",
+            "Run one write op.",
             json!({"workspace":str_type(),"request_id":str_type(),"command":command_schema()}),
             json!(["request_id", "command"]),
         ),
@@ -108,7 +110,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "joppa_help",
-            "Read help section, op, or type examples.",
+            "Read help or examples.",
             json!({
                 "workspace":str_type(),
                 "section":{"type":"string","enum":["operations","writing","objects","search","process","examples"]},
@@ -143,7 +145,7 @@ fn command_schema() -> Value {
             "revision":{"description":"0 creates"},
             "relations":{"type":"object","description":"{key:{edges:[{to}]}}"},
             "clean":bool_type(),
-            "data":{"type":"object","description":"title, body, owner (human ID, required), fields"}
+            "data":{"type":"object","description":"title, body, owner (human ID), fields"}
         }
     })
 }

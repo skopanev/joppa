@@ -99,6 +99,10 @@ pub struct ResultField {
     /// the explicit value all. Only a board field has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applies: Option<String>,
+    /// When true on an enum or ref dimension field, results without the field do not count for
+    /// concrete values of that dimension.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strict: bool,
 }
 
 /// The keys that a block in set_tree_schema must have.

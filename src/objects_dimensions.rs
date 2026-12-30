@@ -56,11 +56,12 @@ pub(in crate::store) async fn project_with(
         .collect();
     let (criteria, rules) = super::reports::criteria_and_rules(state, &tested)?;
     let keys: Vec<String> = dimensions.iter().map(|d| d.field.clone()).collect();
+    let strict: Vec<bool> = dimensions.iter().map(|d| d.strict).collect();
     let (reports, results) = match loaded {
         Some(loaded) => loaded,
         None => {
             let reset = rules.reset_on_change;
-            super::reports::results_of(client, workspace, &criteria, &keys, reset).await?
+            super::reports::results_of(client, workspace, &criteria, &keys, &strict, reset).await?
         }
     };
     let checks = crate::manual_checks::Checks::of(state, &tested);
@@ -68,7 +69,7 @@ pub(in crate::store) async fn project_with(
     for combination in &combinations {
         let counted = results
             .iter()
-            .filter(|(_, r)| dims::counts(r.fields.as_ref(), combination));
+            .filter(|(_, r)| dims::counts(r.fields.as_ref(), combination, &dimensions));
         let statuses =
             super::reports::compute(criteria.clone(), &reports, counted, &rules, &checks)?;
         let applies = |a: &str| dims::applies(effective.get(a), combination);

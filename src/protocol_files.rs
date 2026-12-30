@@ -13,7 +13,7 @@ pub fn tools() -> [Value; 2] {
     [
         super::tool(
             "joppa_attach",
-            "Attach file (<=50 MiB) via content, base64, url, or upload.",
+            "Attach file (<=50 MiB).",
             json!({
                 "workspace":str_type(),
                 "target":str_type(),

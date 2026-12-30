@@ -35,6 +35,7 @@ pub(super) async fn rows(
     criteria: &[(String, Option<Listed>, Boundary)],
     tests: &[String],
     keys: &[String],
+    strict: &[bool],
     reset: bool,
     wanted: Option<&[DimTag]>,
     incoming: &[i64],
@@ -54,6 +55,7 @@ pub(super) async fn rows(
         possible.as_ref(),
         tests,
         keys,
+        strict,
         wanted,
         incoming,
         &mut prune,
@@ -97,6 +99,7 @@ pub(super) async fn rows(
             criteria,
             &active_tests,
             keys,
+            strict,
             reset,
             wanted,
             !decided_rows.is_empty(),
@@ -149,6 +152,7 @@ async fn rows_with_dims<'a>(
     criteria: &[(String, Option<Listed>, Boundary)],
     tests: &[String],
     keys: &[String],
+    strict: &[bool],
     reset: bool,
     wanted: Option<&[DimTag]>,
     ran_hot: bool,
@@ -177,7 +181,7 @@ async fn rows_with_dims<'a>(
                 possible,
                 &hot_set,
                 &active_tests,
-                keys.len(),
+                strict,
                 wanted,
                 prune,
             );
@@ -192,7 +196,7 @@ async fn rows_with_dims<'a>(
             *prune = Prune::new(reports, criteria, reset);
         }
     }
-    let first = hot_pass::seed_first(reports, &sorted, possible, wanted);
+    let first = hot_pass::seed_first(reports, &sorted, possible, strict, wanted);
     if first.len() >= reports.len() {
         decided_rows
             .extend(read(client, workspace, &active_tests, keys, None, false, prune).await?);
@@ -214,7 +218,7 @@ async fn rows_with_dims<'a>(
         possible,
         &first_set,
         &active_tests,
-        keys.len(),
+        strict,
         wanted,
         prune,
     );

@@ -35,8 +35,7 @@ pub(crate) async fn write(
     let mut conn = pool.get().await?;
     let tx = conn.transaction().await?;
     let workspace = resolve_workspace(&*tx, workspace).await?;
-    // A new workspace has no access-rule entry yet. Only the trusted CLI path
-    // may create it; public HTTP/MCP writes always go through access::check.
+    // Only the trusted CLI path may create a workspace; HTTP/MCP always runs access::check.
     let cli_create = allow_workspace_create && operations[0].command["op"] == "workspace";
     if !cli_create {
         access::check(&*tx, &workspace, actor, false).await?;
@@ -82,15 +81,16 @@ pub(crate) async fn write(
             }
             let mut value = resolve(&operation.command, &refs)?;
             let clean = crate::save_merge::take_clean(&mut value)?;
+            let expect_children = crate::expect_children::take(&mut value)?;
             crate::save_merge::default_data(&mut value, clean);
             generate_free(&*tx, &workspace, &state, &mut value).await?;
             fields(&value)?;
             crate::write_key::precheck_raw(&value)?;
-            // The journal stores the immutable ID of another workspace, never a name.
             super::remote::canonical_ids(&*tx, &mut value).await?;
             super::public_ids::canonical(&*tx, &workspace, &state, &mut value).await?;
             state_rows::hydrate_command(&*tx, &workspace, &mut state, &mut previous, &value).await?;
             state_rows::hydrate_revision(&*tx, &workspace, &mut state, &value).await?;
+            receipts::verify_expect_children(&*tx, &workspace, &state, &value, expect_children).await?;
             crate::save_merge::owner_me(&state, actor, &mut value)?;
             crate::write_key::check_operation(&state, actor, &value, clean)?;
             // A requirement save after the criterion saves of this batch takes their forced revisions.

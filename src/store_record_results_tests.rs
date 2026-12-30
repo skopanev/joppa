@@ -3,12 +3,13 @@ use serde_json::json;
 fn parse_default(
     args: &serde_json::Value,
 ) -> anyhow::Result<(String, Vec<crate::ac_tests::TestResult>)> {
-    super::parse(
+    let parsed = super::parse(
         args,
         &crate::test_rules::legacy(),
         &Default::default(),
         None,
-    )
+    )?;
+    Ok((parsed.commit, parsed.results))
 }
 
 #[test]
@@ -73,5 +74,31 @@ fn a_record_refuses_actor_at_unknown_fields_and_bad_input() {
     ] {
         let message = parse_default(&input).unwrap_err().to_string();
         assert!(message.contains(error), "{input}: {message}");
+    }
+}
+
+#[test]
+fn a_record_parses_request_id_and_expected_revisions_and_refuses_bad_ones() {
+    let ok = super::parse(
+        &json!({
+            "commit": "abcdef1",
+            "request_id": "run-1",
+            "expected_revisions": {"ac:a": 2},
+            "results": [{"test": "test:t1", "status": "pass", "expected_revision": 3}]
+        }),
+        &crate::test_rules::legacy(),
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(ok.request_id.as_deref(), Some("run-1"));
+    assert_eq!(ok.per_result_revs, vec![("test:t1".to_owned(), 3)]);
+    assert_eq!(ok.expected_revisions.get("ac:a"), Some(&2));
+    for bad in [
+        json!({"commit":"abcdef1","request_id":"bad id","results":[{"test":"a","status":"pass"}]}),
+        json!({"commit":"abcdef1","expected_revisions":{"ac:a":0},"results":[{"test":"a","status":"pass"}]}),
+        json!({"commit":"abcdef1","results":[{"test":"a","status":"pass","expected_revision":0}]}),
+    ] {
+        assert!(parse_default(&bad).is_err(), "{bad}");
     }
 }

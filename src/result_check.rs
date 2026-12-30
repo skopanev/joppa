@@ -153,6 +153,10 @@ pub(crate) fn validate_fields(fields: &[ResultField]) -> Result<()> {
             field.board || field.applies.is_none(),
             "only a board field has applies: {name}"
         );
+        ensure!(
+            !field.strict || field.kind == "enum" || field.kind == "ref",
+            "strict field {name} must be an enum or ref field"
+        );
     }
     Ok(())
 }

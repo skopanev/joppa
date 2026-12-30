@@ -28,6 +28,43 @@ pub(super) fn stamp_v2(state: &Workspace, command: &Command, result: &mut Value)
     }
 }
 
+/// Verify optional live-only `expect_children` on `save_object` under the workspace write lock.
+pub(super) async fn verify_expect_children(
+    tx: &impl GenericClient,
+    workspace: &str,
+    state: &Workspace,
+    value: &Value,
+    expected: Option<crate::expect_children::ExpectedChildren>,
+) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let has_public_id = expected
+        .values()
+        .flat_map(|m| m.keys())
+        .any(|k| super::public_ids::public_item_id(k));
+    if !has_public_id {
+        return crate::expect_children::check(state, value, &expected);
+    }
+    let keys: Vec<&String> = expected.values().flat_map(|m| m.keys()).collect();
+    let resolved = super::record_guards::resolve_keys(tx, workspace, keys).await?;
+    let mut mapped = crate::expect_children::ExpectedChildren::new();
+    for (kind, entries) in expected {
+        let mut inner = std::collections::BTreeMap::new();
+        for (raw, rev) in entries {
+            let addr = resolved.get(&raw).cloned().unwrap_or(raw);
+            if let Some(prev) = inner.insert(addr.clone(), rev) {
+                ensure!(
+                    prev == rev,
+                    "conflicting revisions for {addr} in expect_children.{kind}"
+                );
+            }
+        }
+        mapped.insert(kind, inner);
+    }
+    crate::expect_children::check(state, value, &mapped)
+}
+
 /// The stored reply of an earlier identical request, or None for a new request.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn replayed(

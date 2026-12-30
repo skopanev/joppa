@@ -15,11 +15,12 @@ use std::collections::BTreeMap;
 /// The largest number of combinations that the status projection stores.
 pub const MAX_COMBINATIONS: usize = 64;
 
-/// One dimension: the field name and its values in text order.
+/// One dimension: the field name, its values in text order, and whether untagged results are excluded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dimension {
     pub field: String,
     pub values: Vec<String>,
+    pub strict: bool,
 }
 
 /// A combination: one value for each named dimension.
@@ -52,6 +53,7 @@ pub fn dimensions(w: &Workspace) -> Vec<Dimension> {
             Some(Dimension {
                 field: field.clone(),
                 values,
+                strict: result.strict,
             })
         })
         .collect()
@@ -146,12 +148,13 @@ pub fn applies(values: Option<&BTreeMap<String, Vec<String>>>, combination: &Com
     })
 }
 
-/// True when a result counts for the combination: each dimension field of the result is
-/// absent or names the value.
-pub fn counts(fields: Option<&Value>, combination: &Combination) -> bool {
+/// True when a result counts for the combination: each dimension field of the result names
+/// the value, or is absent for a non-strict dimension.
+pub fn counts(fields: Option<&Value>, combination: &Combination, dimensions: &[Dimension]) -> bool {
     combination.iter().all(|(field, value)| {
+        let strict = dimensions.iter().any(|d| d.field == *field && d.strict);
         match fields.and_then(|f| f.get(field)).filter(|v| !v.is_null()) {
-            None => true,
+            None => !strict,
             Some(Value::String(found)) => found == value,
             Some(_) => false,
         }

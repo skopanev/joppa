@@ -92,6 +92,7 @@ async fn run(
     let types = crate::objects::schema(state).types;
     let dims = crate::filter_dimensions::dimensions(state);
     let dim_keys: Vec<String> = dims.iter().map(|d| d.field.clone()).collect();
+    let dim_strict: Vec<bool> = dims.iter().map(|d| d.strict).collect();
     let legacy = !state.test_nodes_migrated || !previous.test_nodes_migrated;
     let pure_report = dirty.is_empty() && !reports.is_empty();
     let started = std::time::Instant::now();
@@ -124,7 +125,7 @@ async fn run(
     let touched = if pure_report && !dims.is_empty() {
         let (_, rdims) = super::reports_cache::reports(client, workspace).await?;
         let combos = crate::filter_dimensions::combinations(&dims);
-        super::reports_dims::touched_combos(&rdims, reports, &dim_keys, &combos)
+        super::reports_dims::touched_combos(&rdims, reports, &dim_keys, &dim_strict, &combos)
     } else {
         None
     };

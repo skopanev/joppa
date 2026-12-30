@@ -29,6 +29,15 @@ type ApiResult = std::result::Result<Json<Value>, (StatusCode, Json<Value>)>;
 /// A request that takes this many milliseconds or more writes one line to the log.
 pub(crate) const SLOW_REQUEST_MS: u128 = 500;
 
+/// Redact single-use signed upload tokens before writing request paths to server logs.
+fn log_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if path.starts_with("/api/uploads/") {
+        std::borrow::Cow::Borrowed("/api/uploads/<redacted>")
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    }
+}
+
 async fn no_store(
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -40,9 +49,14 @@ async fn no_store(
     let start = std::time::Instant::now();
     let mut response = next.run(request).await;
     let ms = start.elapsed().as_millis();
-    if ms >= SLOW_REQUEST_MS && path != "/mcp" {
+    if path != "/mcp" {
         let status = response.status().as_u16();
-        eprintln!("joppa: slow http method={method} path={path} status={status} ms={ms}");
+        let logged = log_path(&path);
+        if status >= 400 {
+            eprintln!("joppa: http error method={method} path={logged} status={status} ms={ms}");
+        } else if ms >= SLOW_REQUEST_MS {
+            eprintln!("joppa: slow http method={method} path={logged} status={status} ms={ms}");
+        }
     }
     response
         .headers_mut()
@@ -124,6 +138,11 @@ fn failure(e: anyhow::Error) -> (StatusCode, Json<Value>) {
         } else if e.is::<joppa::commands::ClientField>() || e.is::<joppa::objects::RequiredField>()
         {
             StatusCode::UNPROCESSABLE_ENTITY
+        } else if e
+            .chain()
+            .any(|cause| cause.downcast_ref::<serde_json::Error>().is_some())
+        {
+            StatusCode::BAD_REQUEST
         } else {
             StatusCode::CONFLICT
         },

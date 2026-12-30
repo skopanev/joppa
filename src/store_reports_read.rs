@@ -6,12 +6,13 @@ use crate::ac_tests::{Report, TestResult};
 use std::collections::{HashMap, HashSet};
 
 /// Partition undecided tests and the older report IDs they still need outside `seen_ids`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn remaining_work<'a>(
     reports: &[Report],
     possible: &'a HashMap<i64, Option<Vec<DimTag>>>,
     seen_ids: &HashSet<i64>,
     tests: &'a [String],
-    keys_len: usize,
+    strict: &[bool],
     wanted: Option<&[DimTag]>,
     prune: &Prune<'_>,
 ) -> (HashSet<&'a String>, HashSet<i64>) {
@@ -32,7 +33,7 @@ pub(super) fn remaining_work<'a>(
             }
         }
     }
-    let all_none: DimTag = vec![None; keys_len];
+    let all_none: DimTag = vec![None; strict.len()];
     let mut open: HashSet<&'a String> = HashSet::new();
     let mut needed: HashSet<i64> = HashSet::new();
     if !unknown_older.is_empty() {
@@ -42,7 +43,7 @@ pub(super) fn remaining_work<'a>(
     let mut added_tags: HashSet<&DimTag> = HashSet::new();
     for test in tests {
         for (tag, (max_top, ids)) in &by_tag {
-            if !prune.decided_for_wanted(test, *max_top, tag, wanted, &all_none) {
+            if !prune.decided_for_wanted(test, *max_top, tag, strict, wanted, &all_none) {
                 open.insert(test);
                 if added_tags.insert(*tag) {
                     needed.extend(ids.iter().copied());

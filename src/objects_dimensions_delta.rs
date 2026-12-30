@@ -102,6 +102,7 @@ pub(in crate::store) async fn update(
         matches!(rule, "own" | "tests") || listed.as_ref().is_none_or(|l| l.tests.is_empty())
     });
     let keys: Vec<String> = dimensions.iter().map(|d| d.field.clone()).collect();
+    let strict: Vec<bool> = dimensions.iter().map(|d| d.strict).collect();
     let needs_rows = criteria
         .iter()
         .any(|(_, l, _)| l.as_ref().is_some_and(|l| !l.keys.is_empty()));
@@ -120,6 +121,7 @@ pub(in crate::store) async fn update(
             workspace,
             &criteria,
             &keys,
+            &strict,
             rules.reset_on_change,
         )
         .await?
@@ -141,6 +143,7 @@ pub(in crate::store) async fn update(
                 workspace,
                 &criteria,
                 &keys,
+                &strict,
                 rules.reset_on_change,
             )
             .await?;
@@ -148,7 +151,7 @@ pub(in crate::store) async fn update(
         }
         let counted = results
             .iter()
-            .filter(|(_, r)| dims::counts(r.fields.as_ref(), combination));
+            .filter(|(_, r)| dims::counts(r.fields.as_ref(), combination, &dimensions));
         let statuses =
             super::super::reports::compute(criteria.clone(), &reports, counted, &rules, &checks)?;
         let mut memo = BTreeMap::new();

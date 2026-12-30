@@ -61,6 +61,10 @@ pub const OPTIONAL_FIELDS: &[(&str, &[(&str, &str)])] = &[
                 "true replaces data whole; only with revision above 0",
             ),
             (
+                "expect_children",
+                "{kind: {address: revision}}: live-only guard checking exact direct present children",
+            ),
+            (
                 "data",
                 "a new object needs data.title and data.owner, a human member ID or \"me\" for \
                  a human member. An update merges data by key, and null removes a field. \

@@ -13,12 +13,12 @@ use crate::ac_tests::TestResult;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Replace the name of each result with the address of each of its test nodes. Returns the rows
-/// to store in record order and the unbound names in name order.
+/// to store in record order, unbound names in name order, and bound nodes by raw input name.
 pub(super) async fn bind(
     client: &impl GenericClient,
     workspace: &str,
     results: Vec<TestResult>,
-) -> Result<(Vec<TestResult>, Vec<String>)> {
+) -> Result<(Vec<TestResult>, Vec<String>, BTreeMap<String, Vec<String>>)> {
     // The types with the role test in the latest schema revision.
     let kinds: Vec<String> = client
         .query(
@@ -110,15 +110,15 @@ pub(super) async fn bind(
     let matched = matched(client, workspace, &kinds, &left).await?;
     // An address or a public item ID binds one node. A title binds every node with it. Then
     // the value of match_field binds the one node that has it.
-    let mut bound: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut bound: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut unbound = vec![];
     for name in &names {
         if present.contains(&wanted[name]) {
-            bound.insert(name.as_str(), vec![wanted[name].clone()]);
+            bound.insert(name.clone(), vec![wanted[name].clone()]);
         } else if let Some(nodes) = titled.remove(name) {
-            bound.insert(name.as_str(), nodes);
+            bound.insert(name.clone(), nodes);
         } else if let Some([node]) = matched.get(name).map(Vec::as_slice) {
-            bound.insert(name.as_str(), vec![node.clone()]);
+            bound.insert(name.clone(), vec![node.clone()]);
         } else {
             unbound.push(name.clone());
         }
@@ -138,7 +138,7 @@ pub(super) async fn bind(
             None => vec![result],
         })
         .collect();
-    Ok((results, unbound))
+    Ok((results, unbound, bound))
 }
 
 /// The present test nodes for each name of `names` whose data has the name as the value of

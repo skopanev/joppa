@@ -92,3 +92,14 @@ fn list_item_keeps_relations_when_fields_include_list_detail_keys() {
     assert_eq!(out["files_count"], 1);
     assert_eq!(out["comments_latest"][0]["id"], "c1");
 }
+
+#[test]
+fn object_fields_returns_empty_relations_object_when_detail_omits_empty_relations() {
+    let reply = json!({"address": "ac:a", "document": {"revision": 1, "data": {"title": "A"}}});
+    let detail = json!({"revision": 1, "data": {"title": "A"}});
+    let out = object_fields(&reply, Some(&detail), &names(&["relations", "revision"]));
+    assert_eq!(
+        out,
+        json!({"address": "ac:a", "relations": {}, "revision": 1})
+    );
+}

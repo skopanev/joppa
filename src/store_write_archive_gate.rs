@@ -26,7 +26,7 @@ pub(super) async fn check(
         let rules = crate::test_rules::rules(state)?;
         let checks = crate::manual_checks::Checks::of(state, &[]);
         let (reports, results) =
-            super::reports::results_of(client, workspace, &criteria, &[], false).await?;
+            super::reports::results_of(client, workspace, &criteria, &[], &[], false).await?;
         let statuses = super::reports::compute(criteria, &reports, &results, &rules, &checks)?;
         tested = statuses.values().any(|s| s["status"] == "green");
     }

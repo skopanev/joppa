@@ -193,6 +193,10 @@ pub fn value(item: &Value, detail: Option<&Value>, field: &str) -> Value {
             crate::read_compact::strip_empty_v2(&mut d);
             if d.is_object() { d } else { json!({}) }
         }
+        Some(detail) if field == "relations" => match path(detail, field) {
+            Value::Null => json!({}),
+            value => value,
+        },
         Some(detail) if DETAIL_FIELDS.contains(&head) => path(detail, field),
         _ if LIST_FIELDS.contains(&head) => path(item, field),
         // A bare name reads the authored data, else the computed value.
@@ -206,27 +210,20 @@ pub fn value(item: &Value, detail: Option<&Value>, field: &str) -> Value {
 /// Object read by address with `fields`: `"address"` plus each requested path.
 pub fn object_fields(reply: &Value, detail: Option<&Value>, fields: &[String]) -> Value {
     let (document, data) = (&reply["document"], &reply["document"]["data"]);
-    let revision = if document["revision"].is_null() {
-        reply["current_revision"].clone()
-    } else {
-        document["revision"].clone()
-    };
-    let current_revision = if reply["current_revision"].is_null() {
-        revision.clone()
-    } else {
-        reply["current_revision"].clone()
-    };
-    let inbox = reply["inbox"] == true;
-    let note_status = inbox.then(|| data["status"].as_str().unwrap_or("unprocessed"));
-    let process = super::derived::clean_process(reply);
+    fn non_null(v: &Value) -> Option<&Value> {
+        (!v.is_null()).then_some(v)
+    }
+    let rev = non_null(&document["revision"]).unwrap_or(&reply["current_revision"]);
+    let current_rev = non_null(&reply["current_revision"]).unwrap_or(rev);
+    let note_status =
+        (reply["inbox"] == true).then(|| data["status"].as_str().unwrap_or("unprocessed"));
     let item = json!({"address": reply["address"], "kind": reply["kind"], "id": reply["id"],
-    "revision": revision, "current_revision": current_revision,
+    "revision": rev, "current_revision": current_rev,
     "historical": reply["historical"] == true,
-    "parent": document["parent"], "data": data, "title": data["title"],
-    "owner": data["owner"],
+    "parent": document["parent"], "data": data, "title": data["title"], "owner": data["owner"],
     "at": document["at"], "body": data["body"],
     "signal": reply["signal"], "present": document["present"] != false,
-    "note_status": note_status, "process": process,
+    "note_status": note_status, "process": super::derived::clean_process(reply),
     "status": crate::read_compact::status(reply), "children": reply["children"],
     "child_counts": reply["child_counts"],
     "parent_hash": reply["parent_hash"], "parent_hash_current": reply["parent_hash_current"],

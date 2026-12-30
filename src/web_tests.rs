@@ -192,3 +192,20 @@ include!("web_tests_grants.rs");
 
 include!("web_tests_hd.rs");
 include!("web_tests_hd_more.rs");
+
+#[test]
+fn log_path_redacts_signed_upload_tokens_and_failure_maps_json_errors_to_400() {
+    assert_eq!(
+        log_path("/api/uploads/secret-token-123"),
+        "/api/uploads/<redacted>"
+    );
+    assert_eq!(
+        log_path("/api/workspaces/demo/batch"),
+        "/api/workspaces/demo/batch"
+    );
+    let bad: std::result::Result<Value, _> = serde_json::from_str("{");
+    let (status, _) = failure(anyhow::Error::from(bad.unwrap_err()));
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (conflict, _) = failure(anyhow::anyhow!("stale object revision"));
+    assert_eq!(conflict, StatusCode::CONFLICT);
+}
