@@ -12,6 +12,11 @@ The type prefix keeps the local IDs of two types apart. Permanent public IDs sta
 Use `revision: 0` and omit `id` to create an object. The server makes the ID.
 The server checks the revision under the workspace write lock. A stale write fails and names
 the address, the sent revision and the current revision.
+Optional live-only `expect_children` (`{kind: {address: revision}}`) on `save_object` checks the
+exact set of present direct children of each named kind and their revisions under the write lock
+(`{}` requires zero present children). The server strips `expect_children` before storing the
+journal event (like `clean`), resolves public item IDs, and evaluates it against earlier steps of
+the same `joppa_batch`.
 Each write adds a revision with the actor, time, reason and schema revision.
 `data.owner: "me"` names the human member who sends the save. The journal stores the member ID.
 
@@ -114,10 +119,15 @@ No criterion, no test: every test in the repository has a present test node, and
 criterion a test node stands. See [what green means](green.md)
 for the fields, the Test-5 checklist, the tones and the rollup.
 
-`joppa_record_results` with `dry_run: true` checks the record and binds its tests, and saves
-nothing. The reply gives `tests`, `bound` and `unbound`. To run a fixed test again on the same
-commit, set `test_results.same_commit: "latest_wins"` in the schema: then the newest record of a
-commit decides the test, and a later pass replaces an earlier fail.
+`joppa_record_results` with `dry_run: true` checks the record, bindings and pinned revisions,
+saves nothing and does not consume `request_id`. The reply gives `tests`, `bound` and `unbound`.
+Optional `request_id` makes retries idempotent without moving receipt time: an identical retry
+returns `"replayed": true` and skips adding a new receipt row. Optional `expected_revisions`
+(`{address: revision}`) and per-result `expected_revision` reject the whole record atomically if
+any pinned node is absent or has another revision. To run a fixed test again on the same commit,
+send a new `request_id` (or omit it) and set `test_results.same_commit: "latest_wins"` in the
+schema: then the newest record of a commit decides the test, and a later pass replaces an earlier
+fail.
 
 ## Parent hash
 
@@ -134,8 +144,9 @@ node has a stamp and the two differ. Under `contract_revision: 1`, a read by add
 
 To confirm a child against the new parent, send `data.parent_hash` with the value of
 `parent_hash_current`. The server refuses another value. A save without it changes no stamp,
-so an empty save stays a pure revision check. A compact Inbox type, such as a note, gives its
-children no stamp.
+so an empty save stays a pure revision check. Updating a parent changes `parent_changed` on
+children but does not bump child revisions: pin the parent in `expected_revisions` when recording
+test results. A compact Inbox type, such as a note, gives its children no stamp.
 
 ## Before implementation
 

@@ -152,7 +152,7 @@ addresses, or when the request named an alias. Name `revision` to get the revisi
   `comments_latest`, `comments_count`, `files`, `files_count`, `references`, `relation_groups`,
   `remote_links`, `remote_review_required`, `remote_links_revision`, `child_workspace`,
   `annotations`, `result`, `current_revision` and `historical`. A key that the detail omits
-  gives `null`.
+  gives `null`, except `relations` which gives `{}` when the node has no relations.
 - Any other first part names a document field: `note` gives `data.note`. The rules of
   `docs/read-contract.md` refuse an unknown path and the old text fields `description` and
   `contract`.

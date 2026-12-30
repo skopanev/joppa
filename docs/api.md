@@ -8,6 +8,7 @@ Read [objects](objects.md) before you edit documents. Write new text by the
 - MCP: `POST /mcp` over HTTPS. The actor comes from OAuth or a private service credential of the server. An agent names itself with `alias`.
 - Commands: `POST /api/workspaces/{workspace}/commands` with `{"request_id":"unique-id","command":{...}}` and `Authorization: Bearer <token>`. Optional `X-Joppa-Alias` header or `"alias"` body field names the agent.
 - Batches: `POST /api/workspaces/{workspace}/batch` with `{"request_id":"unique-id","defaults"?:{...},"operations":[{"ref"?: "...","command":{...}}]}` (1 to 100 entries) and `Authorization: Bearer <token>`. Runs atomically with `$ref`, `request_id` receipt replay, and optional `X-Joppa-Alias` / `"alias"`.
+- Command error codes: malformed command JSON returns `400`, invalid envelopes or forged client fields return `422`, read-only members or browser cookies return `403`, and state conflicts (such as a stale revision or `expect_children` mismatch) return `409`.
 - Reads: `GET /api/workspaces`, `GET /api/workspaces/{workspace}` and the routes `board`, `objects`, `search`, `history`, `tree` and `dependencies` under it.
 - Data reads: `POST /api/data` with a workspace read key. See [read key](#read-key) and [data reads](#data-reads).
 - Counts: `GET /api/workspaces/{workspace}/objects?count=true` gives `{"total": N}`, and `?group_by=kind,status` gives `{"total": N, "groups": [...]}`, with the node filters. See [counts](read-contract.md#counts).
@@ -232,10 +233,11 @@ of the key. Every other route refuses the key. On `POST /api/write`, send option
 `X-Joppa-Alias: <alias>` (or `"alias"` in the JSON body) and one JSON mode:
 
 - Test results (`1` to `10000` results in one call when `test_results.key_write` is `true`):
-  `{"workspace"?: "acme", "commit": "<lowercase git sha>", "dry_run"?: false, "results": [{"test": "test:<id> | <item_id> | <title> | <match_field>", "status": "pass|fail|skip|todo", ...fields}]}`.
+  `{"workspace"?: "acme", "commit": "<lowercase git sha>", "request_id"?: "<unique>", "dry_run"?: false, "expected_revisions"?: {"ac:a": 2}, "results": [{"test": "test:<id> | <item_id> | <title> | <match_field>", "status": "pass|fail|skip|todo", "expected_revision"?: 1, ...fields}]}`.
+  An identical retry with the same `request_id` replays the stored reply with `"replayed": true` without moving receipt time. Any stale expected revision, missing target or `request_id` conflict returns HTTP `400` and writes nothing.
 - Key-writable field updates (present objects only, `revision > 0`, every sent `data` field has
-  `key_write: true` in `types.<kind>.fields`):
-  `{"request_id": "<unique>", "command": {"op": "save_object", "kind": "<kind>", "id": "<id>", "revision": 1, "data": {...}, "reason": "..."}}`
+  `key_write: true` in `types.<kind>.fields`, optional `expect_children` concurrency guard):
+  `{"request_id": "<unique>", "command": {"op": "save_object", "kind": "<kind>", "id": "<id>", "revision": 1, "expect_children"?: {"task": {"task:t1": 1}}, "data": {...}, "reason": "..."}}`
   or `{"request_id": "<unique>", "defaults"?: {...}, "operations": [{"ref"?: "...", "command": {...}}]}`.
 - Scoped tree read: `{"read": {<same fields as POST /api/data>}}`.
 

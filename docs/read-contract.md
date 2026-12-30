@@ -92,9 +92,10 @@ every node, or absent for the roots. The [node filters](#node-filters) narrow th
 - `status` is the status tone that the last write stored in the row. One query reads it.
 - `fields` `["children"]` gives the number of present children of each item, also `0`.
 - `fields` `["relations"]` gives the stored relations of each item, for example
-  `{"depends_on": {"edges": [{"to": "ac:b"}]}}`, and `{}` for an item without relations.
-  An edge with a pinned revision also gives `revision`. A read by address gives its detail
-  relations instead.
+  `{"depends_on": {"edges": [{"to": "ac:b"}]}}`, and `{}` for an item without relations across
+  MCP lists, HTTP lists, single-address reads and multi-address reads. An edge with a pinned
+  revision also gives `revision`. A read by address without `fields` omits an empty `relations`
+  key and gives detail relations when non-empty.
 - `fields` `["excerpt"]` gives the first 200 characters of the body with single spaces,
   `["data_keys"]` the sorted names of the data and the computed fields, and
   `["status_label"]` the label of the status, such as `2/2 passed`. A read by address takes

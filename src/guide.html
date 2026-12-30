@@ -135,7 +135,7 @@ summary{cursor:pointer;color:#222}details[open]>summary{margin-bottom:.8em}
 <li>The real system, with no mocks of the logic under test.</li>
 <li>A fast, isolated command.</li>
 </ol>
-<p>A member records the results of each commit with <code>joppa_record_results</code> and names each test by <code>test:&lt;id&gt;</code>. The criterion is green only when all of its tests are green at the same time.</p>
+<p>A member records the results of each commit with <code>joppa_record_results</code> (or <code>POST /api/write</code> with a workspace write key) and names each test by <code>test:&lt;id&gt;</code>. Optional <code>request_id</code> makes retries safe without moving receipt time, and <code>expected_revisions</code> or per-result <code>expected_revision</code> reject stale runs atomically. On <code>save_object</code>, live-only <code>expect_children</code> guards against concurrent child changes. The criterion is green only when all of its tests are green at the same time.</p>
 </details></section>
 <a class="return-link" href="/">Open workspace</a>
 <script>

@@ -53,8 +53,8 @@ Every test in the repository must have a present test node.
 
 ## Records
 
-Send each test run with `joppa_record_results {workspace, commit, results}`.
-Each result gives `test` and `status`, and it can give the fields that the schema lists.
+Send each test run with `joppa_record_results {workspace, commit, results, request_id?, expected_revisions?, dry_run?}` or `POST /api/write` with a workspace write key.
+Each result gives `test` and `status`, optional `expected_revision`, and the fields that the schema lists.
 
 - Name each test by the address of its node, such as `test:<id>`, or by its public item ID.
   It binds that one test node.
@@ -62,6 +62,15 @@ Each result gives `test` and `status`, and it can give the fields that the schem
   one node under each, and one result with its title counts for each of them.
 - A name with no present test node goes to `unbound`, and the call does not fail. The server
   keeps the result under the given name. A test node that gets that title later counts it.
+- Optional `request_id` (1 to 120 ASCII letters, digits, `-`, `_` or `.`) makes retries safe.
+  An identical retry replays the stored reply with `"replayed": true` and adds no new receipt row,
+  so the receipt time does not move. Different input or another actor with the same `request_id`
+  is refused. Send a new `request_id` (or omit it) for a fresh re-run on the same commit.
+- Optional `results[].expected_revision` pins the revision of the bound test node, and top-level
+  `expected_revisions` (`{address: revision}`) pins any present objects, such as parent criteria.
+  The server checks every pinned revision atomically under the write lock before writing anything.
+  Any stale, absent or unbound target refuses the whole record. `dry_run: true` checks revisions
+  and bindings without writing and without consuming `request_id`.
 
 The server stores a bound result under the address of each of its test nodes. A renamed node
 keeps its results, and a new title resets nothing. The node keeps its earlier title as a name,
@@ -102,6 +111,10 @@ counting for the test nodes at and below it. Such a test is blue until a newer r
 
 - Any new parent, depends_on or related edge, or data value of a node resets the test nodes at
   and below it. This holds for each node type, a new pin included. A flow edge resets nothing.
+- Moving a test node to another criterion resets only that test node. Sibling tests keep their
+  status, and the old criterion recalculates without the moved test.
+- Editing a criterion sets a reset boundary on its test nodes without changing their revision.
+  Pin the criterion in `expected_revisions` to reject runs started before that edit.
 - A new title of a test node resets nothing. The title states the scenario, and the results
   stay with the node.
 - A revision with the same parent, depends_on and related edges and data resets nothing. An example is the

@@ -281,7 +281,10 @@ type `enum` or `ref`, for example `env` with the values `dev` and `prod`.
 - A node applies to the values of its own `data.<field>`, a text or a list of texts. Without
   the field, it applies to the values of its nearest ancestor with the field, else to every
   value. A test node inherits the values of its criterion.
-- A result without the field counts for every value. A result with another value does not count.
+- By default, a result without the field counts for every value. Set `"strict": true` on an
+  `enum` or `ref` field in `test_results.fields` to exclude untagged results from concrete values
+  of that dimension while keeping them in the unfiltered status. Changing `strict` rebuilds
+  stored dimension tones automatically. A result with another value does not count.
 - A data filter with a dimension value, such as `{"env": "dev"}`, keeps the nodes that apply to
   that value. Each node shows the tone of the results that count for it, and a node counts only
   the children and the linking objects that apply. The `status` filter reads that tone too.
@@ -312,7 +315,7 @@ The schema holds every test rule in the block `test_results`. A new workspace ge
 ```
 
 - `statuses` gives the status names of `joppa_record_results`. Each name counts as `pass`, `fail`, `skip` or `todo`. The map needs a name for `pass` and for `fail`.
-- `fields` lists the fields of a result: `text` with `max_length`, `number`, `enum` with `values`, or `ref` with a `target` type.
+- `fields` lists the fields of a result: `text` with `max_length`, `number`, `enum` with `values` (and optional `strict: true`), or `ref` with a `target` type (and optional `strict: true`).
 - `max_tests` limits the test nodes of one parent, and `max_results` limits one record.
 - `same_commit`: with `fail_wins`, a failure in any record of the newest commit decides the test. Else, and with `latest_wins`, only the newest record decides it.
 - `reset_on_change` is described in [what green means](green.md).
