@@ -102,7 +102,7 @@ class PlatformConfig(unittest.TestCase):
         expected = {
             "ExecStart": ["/opt/joppa/bin/joppa serve 6212 127.0.0.1"],
             "User": ["joppa"], "Group": ["joppa"], "WorkingDirectory": ["/var/lib/joppa"],
-            "EnvironmentFile": ["/etc/joppa/runtime.env", "-/etc/joppa/storage.env", "-/etc/joppa/search.env"],
+            "EnvironmentFile": ["/etc/joppa/runtime.env", "-/etc/joppa/storage.env", "-/etc/joppa/search.env", "-/etc/joppa/contract.env"],
             "Environment": ["MALLOC_ARENA_MAX=2"], "Restart": ["on-failure"], "RestartSec": ["3"],
             "MemoryHigh": ["2G"], "MemoryMax": ["3G"], "MemorySwapMax": ["256M"],
             "TasksMax": ["512"],
@@ -236,8 +236,8 @@ class PlatformConfig(unittest.TestCase):
             self.assertIn(line, cargo)
         self.assertRegex(cargo, r'\ntokio = \{ version = "1"')
         vendor = SOURCE / "src" / "vendor"
-        self.assertIn("marked v18.1.2", (vendor / "marked.umd.js").read_text()[:200])
-        self.assertIn("DOMPurify 3.4.17", (vendor / "purify.min.js").read_text()[:200])
+        self.assertIn("marked v18.4.5", (vendor / "marked.umd.js").read_text()[:200])
+        self.assertIn("DOMPurify 3.5.3", (vendor / "purify.min.js").read_text()[:200])
         routes = (SOURCE / "src" / "web_server.rs").read_text()
         self.assertIn('include_str!("vendor/marked.umd.js")', routes)
         self.assertIn('include_str!("vendor/purify.min.js")', routes)
