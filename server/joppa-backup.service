@@ -6,6 +6,7 @@ Requires=postgresql.service
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/joppa/backup.env
+EnvironmentFile=-/etc/joppa/backup-archive.env
 User=postgres
 Group=postgres
 ExecStart=/opt/joppa/server/backup.sh

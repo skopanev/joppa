@@ -123,22 +123,110 @@ class PlatformConfig(unittest.TestCase):
         service = unit("joppa-backup.service")
         self.assertEqual(service["User"], ["postgres"])
         self.assertEqual(service["Type"], ["oneshot"])
-        self.assertEqual(service["EnvironmentFile"], ["/etc/joppa/backup.env"])
+        self.assertEqual(service["EnvironmentFile"], ["/etc/joppa/backup.env", "-/etc/joppa/backup-archive.env"])
         self.assertEqual(service["ExecStart"], ["/opt/joppa/server/backup.sh"])
 
     def test_backup_uploads_a_verified_custom_dump_with_sigv4(self):
         text = read("backup.sh")
         self.assertIn("pg_dump --format=custom --no-owner --no-acl", text)
         self.assertIn('pg_restore --list "$temporary"', text)
-        self.assertIn('--aws-sigv4 "aws:amz:${SPACES_REGION}:s3"', text)
+        self.assertIn('--aws-sigv4 "aws:amz:${region}:s3"', text)
         self.assertIn('put "postgres/joppa-$stamp.dump"', text)
         self.assertIn('put "postgres/latest.dump"', text)
         self.assertIn('[[ "$SPACES_ENDPOINT" == https://* ]]', text)
+        self.assertIn('[[ "$ARCHIVE_ENDPOINT" == https://* ]]', text)
         self.assertIn("flock -n 9", text)
         self.assertIn("stamp=$(date -u +%Y%m%dT%H%M%SZ)", text)
         # The steps go in this order: dump, check, then the two uploads.
         self.assertLess(text.index("pg_dump"), text.index("pg_restore --list"))
         self.assertLess(text.index("pg_restore --list"), text.index('put "postgres/'))
+        # Secondary write-only archive uploads only the unique timestamped dump, never latest.dump.
+        archive_block = text[text.index('if [[ -n "${ARCHIVE_BUCKET:-}" ]]; then\n    archive_prefix'):]
+        self.assertIn("joppa-$stamp.dump", archive_block)
+        self.assertNotIn("latest.dump", archive_block)
+        self.assertIn("backup-archive.env", read("deploy.sh"))
+        self.assertIn("backup-archive.env", read("install.sh"))
+
+    def test_backup_upload_s3_handles_single_put_and_multipart_with_sigv4(self):
+        import http.server
+        import threading
+        import urllib.parse
+
+        calls = []
+        parts = {}
+        completed = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                parsed = urllib.parse.urlsplit(self.path)
+                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                calls.append(("PUT", parsed.path, query, self.headers.get("Authorization", "")))
+                if "partNumber" in query:
+                    num = int(query["partNumber"][0])
+                    self.assertEqual(query["uploadId"][0], "up+id/1==")
+                    parts[num] = body
+                    self.send_response(200)
+                    self.send_header("ETag", f'"etag-{num}"')
+                    self.end_headers()
+                else:
+                    completed["single"] = body
+                    self.send_response(200)
+                    self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                parsed = urllib.parse.urlsplit(self.path)
+                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                calls.append(("POST", parsed.path, query, self.headers.get("Authorization", "")))
+                if "uploads" in query:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(
+                        b'<InitiateMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                        b"<UploadId>up+id/1==</UploadId></InitiateMultipartUploadResult>"
+                    )
+                else:
+                    self.assertEqual(query["uploadId"][0], "up+id/1==")
+                    completed["manifest"] = body.decode()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"<CompleteMultipartUploadResult/>")
+
+            def log_message(self, *args):
+                pass
+
+        Handler.assertEqual = self.assertEqual
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="joppa-s3-test-") as folder:
+                sample = pathlib.Path(folder) / "sample.dump"
+                payload = b"0123456789" * 1000  # 10000 bytes
+                sample.write_bytes(payload)
+                script = (
+                    'BACKUP_LIB_ONLY=1 source "$1"\n'
+                    'MULTIPART_THRESHOLD=20000 upload_s3 "$2" bkt auto GOOG1K SEC postgres/single.dump "$3"\n'
+                    'MULTIPART_THRESHOLD=4096 MULTIPART_PART_BYTES=4096 upload_s3 "$2" bkt auto GOOG1K SEC postgres/multi.dump "$3"\n'
+                )
+                res = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", script, "_", str(SERVER / "backup.sh"), f"http://127.0.0.1:{port}", str(sample)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        self.assertEqual(completed["single"], payload)
+        self.assertEqual(sorted(parts.keys()), [1, 2, 3])
+        self.assertEqual(b"".join(parts[i] for i in (1, 2, 3)), payload)
+        self.assertIn("<PartNumber>3</PartNumber><ETag>\"etag-3\"</ETag>", completed["manifest"])
+        self.assertTrue(all("AWS4-HMAC-SHA256" in auth for _, _, _, auth in calls))
 
     def test_install_validates_private_config_files(self):
         script = validator()

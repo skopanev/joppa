@@ -36,7 +36,7 @@ addresses, SSH keys, product data or live credentials belong in Git.
 
 The private config directory must contain `tokens.json` and `login-users.json`
 (formats in the root README). It may also contain `google-client.json`,
-`access-rules.json`, `backup.env`, `storage.env` and `search.env`. Only those seven files are transferred. Optional
+`access-rules.json`, `backup.env`, `backup-archive.env`, `storage.env` and `search.env`. Only those eight files are transferred. Optional
 files omitted on an update keep their existing server configuration. Without a
 Google client on the server, the authorization page loads but sign-in stays disabled.
 
@@ -156,7 +156,10 @@ The timer reads standard Spaces variables from `/etc/joppa/backup.env`
 owned by root with mode 0600 (see `backup.env.example`). systemd supplies these
 to the backup process; the application does not receive the backup credentials.
 The script uploads a timestamped dump and `postgres/latest.dump` using curl
-SigV4. No separate S3 client is required. The temporary dump is removed when the
+SigV4, switching to S3 multipart upload above 4 GiB. No separate S3 client is required.
+When optional `/etc/joppa/backup-archive.env` (see `backup-archive.env.example`) sets
+`ARCHIVE_BUCKET`, the script also uploads only the unique timestamped dump to that
+secondary write-only S3 or GCS bucket without overwriting `latest.dump`. The temporary dump is removed when the
 script exits, including on upload failure; failed uploads leave the service failed
 and existing Spaces backups unchanged. Configure Spaces lifecycle retention
 separately for timestamped dumps. Test a download

@@ -79,7 +79,7 @@ PY
 for name in tokens.json login-users.json google-client.json access-rules.json; do
     [[ ! -f "$stage/private/$name" ]] || install -m 640 -o root -g joppa "$stage/private/$name" "/etc/joppa/$name"
 done
-for name in backup.env storage.env search.env; do
+for name in backup.env backup-archive.env storage.env search.env; do
     [[ ! -f "$stage/private/$name" ]] || install -m 600 -o root -g root "$stage/private/$name" "/etc/joppa/$name"
 done
 if [[ -f /etc/joppa/google-client.json ]] && ! grep -q '^JOPPA_GOOGLE_CLIENT_FILE=' /etc/joppa/runtime.env; then
